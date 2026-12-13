@@ -1,0 +1,205 @@
+{
+ "companies": [
+  {
+   "ticker": "AAPL",
+   "name": "Apple Inc."
+  },
+  {
+   "ticker": "ADBE",
+   "name": "ADOBE INC."
+  },
+  {
+   "ticker": "APO",
+   "name": "Apollo Global Management, Inc."
+  },
+  {
+   "ticker": "ARES",
+   "name": "Ares Management Corp"
+  },
+  {
+   "ticker": "BBW",
+   "name": "Build-A-Bear Workshop, Inc."
+  },
+  {
+   "ticker": "BIRK",
+   "name": "Birkenstock Holding plc"
+  },
+  {
+   "ticker": "BKNG",
+   "name": "Booking Holdings Inc."
+  },
+  {
+   "ticker": "BRKR",
+   "name": "BRUKER CORP"
+  },
+  {
+   "ticker": "CCL",
+   "name": "Carnival Corp Ltd."
+  },
+  {
+   "ticker": "COST",
+   "name": "COSTCO WHOLESALE CORP /NEW"
+  },
+  {
+   "ticker": "CRWD",
+   "name": "CrowdStrike Holdings, Inc."
+  },
+  {
+   "ticker": "CTAS",
+   "name": "CINTAS CORP"
+  },
+  {
+   "ticker": "DECK",
+   "name": "DECKERS OUTDOOR CORP"
+  },
+  {
+   "ticker": "ERO",
+   "name": "Ero Copper Corp."
+  },
+  {
+   "ticker": "FISV",
+   "name": "FISERV INC"
+  },
+  {
+   "ticker": "FMCC",
+   "name": "FEDERAL HOME LOAN MORTGAGE CORP"
+  },
+  {
+   "ticker": "FNMA",
+   "name": "FEDERAL NATIONAL MORTGAGE ASSOCIATION FANNIE MAE"
+  },
+  {
+   "ticker": "GE",
+   "name": "GENERAL ELECTRIC CO"
+  },
+  {
+   "ticker": "GOOGL",
+   "name": "Alphabet Inc."
+  },
+  {
+   "ticker": "HAL",
+   "name": "HALLIBURTON CO"
+  },
+  {
+   "ticker": "INTU",
+   "name": "INTUIT INC."
+  },
+  {
+   "ticker": "JD",
+   "name": "JD.com, Inc."
+  },
+  {
+   "ticker": "JPM",
+   "name": "JPMORGAN CHASE & CO"
+  },
+  {
+   "ticker": "KO",
+   "name": "COCA COLA CO"
+  },
+  {
+   "ticker": "LULU",
+   "name": "lululemon athletica inc."
+  },
+  {
+   "ticker": "MAT",
+   "name": "MATTEL INC /DE/"
+  },
+  {
+   "ticker": "MELI",
+   "name": "MERCADOLIBRE INC"
+  },
+  {
+   "ticker": "MET",
+   "name": "METLIFE INC"
+  },
+  {
+   "ticker": "MOH",
+   "name": "MOLINA HEALTHCARE, INC."
+  },
+  {
+   "ticker": "MS",
+   "name": "MORGAN STANLEY"
+  },
+  {
+   "ticker": "MSCI",
+   "name": "MSCI Inc."
+  },
+  {
+   "ticker": "NVDA",
+   "name": "NVIDIA CORP"
+  },
+  {
+   "ticker": "PANW",
+   "name": "Palo Alto Networks Inc"
+  },
+  {
+   "ticker": "PLTR",
+   "name": "Palantir Technologies Inc."
+  },
+  {
+   "ticker": "PYPL",
+   "name": "PayPal Holdings, Inc."
+  },
+  {
+   "ticker": "QXO",
+   "name": "QXO, Inc."
+  },
+  {
+   "ticker": "SFM",
+   "name": "Sprouts Farmers Market, Inc."
+  },
+  {
+   "ticker": "SLM",
+   "name": "SLM Corp"
+  },
+  {
+   "ticker": "VLO",
+   "name": "VALERO ENERGY CORP/TX"
+  },
+  {
+   "ticker": "WCN",
+   "name": "Waste Connections, Inc."
+  },
+  {
+   "ticker": "WMT",
+   "name": "Walmart Inc."
+  },
+  {
+   "ticker": "ZTS",
+   "name": "Zoetis Inc."
+  }
+ ],
+ "functions": [
+  {
+   "code": "DES",
+   "title": "Description",
+   "help": "BBW DES   Business, segments, geography and key facts, each with its source."
+  },
+  {
+   "code": "FA",
+   "title": "Financial statements",
+   "help": "BBW FA [IS|BS|CF|CI|SEG] [A|Q] [YTD|QTR] [LATEST|ORIG] [VAL|PCT|GRW]   IS income statement, BS balance sheet, CF cash flow, CI comprehensive income (when the company files it as a separate statement). A annual, Q quarterly. YTD year-to-date as reported, QTR single quarters. LATEST shows the most recently filed value, ORIG the first one filed. SEG shows the breakdowns by segment, product, area and customer that the company tags. PCT shows each line as a percentage of revenue (of total assets on the balance sheet), GRW the change from the same period a year earlier, VAL the amounts. The annual view ends with a trailing-twelve-months column when a quarter has been reported since."
+  },
+  {
+   "code": "CANVAS",
+   "title": "Canvas of inputs",
+   "help": "BBW CANVAS [Q|A]   One screen of the figures an analyst lines up before judging a company: income statement, cash flow, balance sheet and share count, quarter by quarter (Q) or by fiscal year (A), followed by comparisons calculated from them: receivables and inventory growth against revenue growth, days of receivables, inventory and payables, cash flow against net income, cash interest and taxes against the accounting figures, debt less cash. Every input is a tagged figure with its filing; every comparison is marked as calculated and lists the figures it uses. Lines a company does not tag are listed under the table."
+  },
+  {
+   "code": "SCION",
+   "title": "Research form",
+   "help": "BBW SCION   The company-research form, field by field, filled with what the filings report: tagged figures, the report's own paragraphs, and the list of 8-K, proxy, registration and insider filings with their links. Judgements are left to you; each section has a box for your own notes, kept in this browser."
+  },
+  {
+   "code": "GP",
+   "title": "Price chart",
+   "help": "BBW GP   Not available: no price source is configured."
+  },
+  {
+   "code": "SPLC",
+   "title": "Supply chain statements",
+   "help": "BBW SPLC   Suppliers, customers and concentration statements, each with its source sentence."
+  }
+ ],
+ "built": "2026-12-13"
+}

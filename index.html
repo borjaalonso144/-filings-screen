@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Research terminal</title>
+<meta name="site-mode" content="static">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <span id="prompt">&rsaquo;</span>
+  <input id="cmd" autocomplete="off" spellcheck="false" autocapitalize="characters"
+         placeholder="BBW FA   ·   type HELP for all commands" aria-label="Command">
+  <span id="nav"></span>
+  <span id="where"></span>
+</header>
+<nav id="context"></nav>
+<main>
+  <section id="view" tabindex="-1"></section>
+  <aside id="drawer" hidden></aside>
+</main>
+<footer id="hints">
+  <span><b>type</b> a command, <b>Enter</b> to run</span>
+  <span><b>&uarr;&darr;&larr;&rarr;</b> move (command bar empty)</span>
+  <span><b>Enter</b> show source</span>
+  <span><b>Esc</b> close / clear</span>
+  <span id="schemes" title="Colour scheme">
+    <button data-scheme="amber" title="Black screen, amber figures">AMBER</button>
+    <button data-scheme="day" title="Easy on the eyes in a lit room">DAY</button>
+    <button data-scheme="night" title="Easy on the eyes in a dark room">NIGHT</button>
+  </span>
+  <span id="message"></span>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
