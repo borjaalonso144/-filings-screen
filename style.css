@@ -61,9 +61,20 @@ a:hover { text-decoration: underline; }
 
 main { display: flex; min-height: 0; }
 #view { flex: 1; min-width: 0; overflow: auto; padding: 0 0 24px; outline: 0; }
-#drawer { width: 420px; flex: none; overflow: auto; background: var(--panel);
-          border-left: 1px solid var(--line); padding: 14px 16px 30px; }
+/* The panel's width is the reader's to set: drag its left edge (the grip).
+   The width chosen is kept in --drawer and remembered by the browser. */
+#drawer { width: var(--drawer, 420px); max-width: calc(100vw - 220px); flex: none; overflow: auto;
+          background: var(--panel); padding: 14px 16px 30px; }
 #drawer[hidden] { display: none; }
+#grip { flex: none; width: 9px; cursor: col-resize; touch-action: none; position: relative;
+        background: var(--panel); border-left: 1px solid var(--line); }
+#grip[hidden] { display: none; }
+#grip::after { content: ""; position: absolute; left: 3px; top: calc(50% - 22px); width: 2px; height: 44px;
+               border-radius: 1px; background: var(--faint); }
+#grip:hover, #grip:focus-visible, #grip.dragging { background: var(--raise); }
+#grip:hover::after, #grip:focus-visible::after, #grip.dragging::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+body.resizing #view, body.resizing #drawer { pointer-events: none; }
 
 #hints { display: flex; gap: 22px; padding: 5px 14px; background: var(--panel);
          border-top: 1px solid var(--line); color: var(--faint); white-space: nowrap; overflow: hidden; }
@@ -90,6 +101,7 @@ table.grid { border-collapse: separate; border-spacing: 0; margin-top: 10px; }
 .grid th.label { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left;
                  font-weight: 400; max-width: 430px; overflow: hidden; text-overflow: ellipsis;
                  padding-left: 14px; }
+.grid th.label.wrap { white-space: normal; }
 .grid thead th.label { z-index: 3; }
 .grid tr.heading th { color: var(--accent); padding-top: 12px; letter-spacing: .06em;
                       text-transform: uppercase; font-size: calc(var(--size) - 1.5px); }
@@ -147,8 +159,9 @@ table.grid { border-collapse: separate; border-spacing: 0; margin-top: 10px; }
 @media (max-width: 1000px) {
   #where { display: none; }
   #hints span:not(#message) { display: none; }
-  #drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 92vw); z-index: 10;
-            box-shadow: -12px 0 30px var(--shadow); }
+  #drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(var(--drawer, 440px), 92vw); max-width: 92vw;
+            z-index: 10; box-shadow: -12px 0 30px var(--shadow); }
+  #grip { position: fixed; top: 0; bottom: 0; right: min(var(--drawer, 440px), 92vw); z-index: 11; width: 14px; }
   #drawer .close { display: block; }
   .item { grid-template-columns: 1fr; gap: 0; padding: 4px 6px; }
   /* Line names wrap, so more columns of numbers fit beside them. */

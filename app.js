@@ -286,9 +286,56 @@ function focusCell(node) {
 function openDrawer(...children) {
   children.unshift(el("button", { class: "close", onclick: closeDrawer }, "Close"));
   drawer.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
-  drawer.hidden = false; drawer.scrollTop = 0;
+  drawer.hidden = false; drawer.scrollTop = 0; grip.hidden = false;
 }
-function closeDrawer() { drawer.hidden = true; drawer.replaceChildren(); }
+function closeDrawer() { drawer.hidden = true; grip.hidden = true; drawer.replaceChildren(); }
+
+/* The panel's width is the reader's: drag its left edge, or focus the edge
+   and use the left and right arrow keys; double-click puts the usual width
+   back. The width is remembered in this browser only. */
+const grip = $("grip");
+const DRAWER_KEY = "terminal-drawer-width", DRAWER_MIN = 300;
+function setDrawerWidth(width, keep) {
+  const widest = Math.max(DRAWER_MIN, window.innerWidth - 220);      // always leave some of the screen behind it
+  const px = Math.round(Math.max(DRAWER_MIN, Math.min(widest, width)));
+  document.documentElement.style.setProperty("--drawer", px + "px");
+  grip.setAttribute("aria-valuenow", px);
+  if (keep) { try { localStorage.setItem(DRAWER_KEY, String(px)); } catch (problem) { /* not stored: fine */ } }
+}
+function resetDrawerWidth() {
+  document.documentElement.style.removeProperty("--drawer");
+  try { localStorage.removeItem(DRAWER_KEY); } catch (problem) { /* nothing stored */ }
+}
+(function startGrip() {
+  let saved = null;
+  try { saved = parseInt(localStorage.getItem(DRAWER_KEY), 10); } catch (problem) { /* no storage */ }
+  if (saved) setDrawerWidth(saved, false);
+  let dragging = false, from = 0, moved = false;
+  const widthAt = (event) => window.innerWidth - event.clientX;      // the panel sits against the right edge
+  grip.addEventListener("pointerdown", (event) => {
+    dragging = true; moved = false; from = event.clientX; grip.setPointerCapture(event.pointerId);
+    grip.classList.add("dragging"); document.body.classList.add("resizing");
+  });
+  grip.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    if (Math.abs(event.clientX - from) > 3) moved = true;            // a click on the edge is not a drag
+    if (moved) setDrawerWidth(widthAt(event), false);
+  });
+  const stop = (event) => {
+    if (!dragging) return;
+    dragging = false; grip.classList.remove("dragging"); document.body.classList.remove("resizing");
+    if (moved) setDrawerWidth(widthAt(event), true);
+  };
+  grip.addEventListener("pointerup", stop);
+  grip.addEventListener("pointercancel", stop);
+  grip.addEventListener("dblclick", resetDrawerWidth);
+  grip.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    setDrawerWidth(drawer.getBoundingClientRect().width + (event.key === "ArrowLeft" ? 40 : -40), true);
+    event.preventDefault(); event.stopPropagation();                 // not a move of the cursor in the table
+  });
+  window.addEventListener("resize", () => { if (!drawer.hidden && document.documentElement.style.getPropertyValue("--drawer")) setDrawerWidth(drawer.getBoundingClientRect().width, false); });
+})();
 
 function filingBlock(filing) {
   if (!filing) return [];
@@ -404,7 +451,8 @@ function drawFA(data) {
     if (!row.in_latest) about.push("This line is not in the newest filing.");
     if (row.negated) about.push("Shown with the sign reversed, as on the printed statement.");
     const tr = el("tr", { class: row.total ? "total" : "" },
-      el("th", { class: "label", title: about.join("\n"),
+      // a line for two classes at once has a long name whose end tells the lines apart: let it wrap
+      el("th", { class: row.dims && Object.keys(row.dims).length > 1 ? "label wrap" : "label", title: about.join("\n"),
                  style: `padding-left:${14 + 14 * row.indent}px` },
          row.label, !row.in_latest && el("span", { class: "old", title: "Not in the newest filing" }, " †"),
          row.mixed_tags && el("span", { class: "old" }, " ‡"),
