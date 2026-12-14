@@ -9,6 +9,10 @@
    "name": "ADOBE INC."
   },
   {
+   "ticker": "AMD",
+   "name": "ADVANCED MICRO DEVICES INC"
+  },
+  {
    "ticker": "APO",
    "name": "Apollo Global Management, Inc."
   },
@@ -17,12 +21,20 @@
    "name": "Ares Management Corp"
   },
   {
+   "ticker": "AVGO",
+   "name": "Broadcom Inc."
+  },
+  {
    "ticker": "BBW",
    "name": "Build-A-Bear Workshop, Inc."
   },
   {
    "ticker": "BIRK",
    "name": "Birkenstock Holding plc"
+  },
+  {
+   "ticker": "BJ",
+   "name": "BJ's Wholesale Club Holdings, Inc."
   },
   {
    "ticker": "BKNG",
@@ -35,6 +47,10 @@
   {
    "ticker": "CCL",
    "name": "Carnival Corp Ltd."
+  },
+  {
+   "ticker": "CNC",
+   "name": "CENTENE CORP"
   },
   {
    "ticker": "COST",
@@ -53,6 +69,14 @@
    "name": "DECKERS OUTDOOR CORP"
   },
   {
+   "ticker": "ELAN",
+   "name": "Elanco Animal Health Inc"
+  },
+  {
+   "ticker": "ELV",
+   "name": "Elevance Health, Inc."
+  },
+  {
    "ticker": "ERO",
    "name": "Ero Copper Corp."
   },
@@ -69,6 +93,10 @@
    "name": "FEDERAL NATIONAL MORTGAGE ASSOCIATION FANNIE MAE"
   },
   {
+   "ticker": "FTNT",
+   "name": "Fortinet, Inc."
+  },
+  {
    "ticker": "GE",
    "name": "GENERAL ELECTRIC CO"
   },
@@ -79,6 +107,18 @@
   {
    "ticker": "HAL",
    "name": "HALLIBURTON CO"
+  },
+  {
+   "ticker": "HAS",
+   "name": "HASBRO, INC."
+  },
+  {
+   "ticker": "IDXX",
+   "name": "IDEXX LABORATORIES INC /DE"
+  },
+  {
+   "ticker": "INTC",
+   "name": "INTEL CORP"
   },
   {
    "ticker": "INTU",
@@ -93,8 +133,16 @@
    "name": "JPMORGAN CHASE & CO"
   },
   {
+   "ticker": "KDP",
+   "name": "Keurig Dr Pepper Inc."
+  },
+  {
    "ticker": "KO",
    "name": "COCA COLA CO"
+  },
+  {
+   "ticker": "KR",
+   "name": "KROGER CO"
   },
   {
    "ticker": "LULU",
@@ -125,12 +173,20 @@
    "name": "MSCI Inc."
   },
   {
+   "ticker": "NCLH",
+   "name": "Norwegian Cruise Line Holdings Ltd."
+  },
+  {
    "ticker": "NVDA",
    "name": "NVIDIA CORP"
   },
   {
    "ticker": "PANW",
    "name": "Palo Alto Networks Inc"
+  },
+  {
+   "ticker": "PEP",
+   "name": "PEPSICO INC"
   },
   {
    "ticker": "PLTR",
@@ -145,12 +201,28 @@
    "name": "QXO, Inc."
   },
   {
+   "ticker": "RCL",
+   "name": "ROYAL CARIBBEAN CRUISES LTD"
+  },
+  {
+   "ticker": "RSG",
+   "name": "REPUBLIC SERVICES, INC."
+  },
+  {
    "ticker": "SFM",
    "name": "Sprouts Farmers Market, Inc."
   },
   {
    "ticker": "SLM",
    "name": "SLM Corp"
+  },
+  {
+   "ticker": "TGT",
+   "name": "TARGET CORP"
+  },
+  {
+   "ticker": "UNH",
+   "name": "UNITEDHEALTH GROUP INC"
   },
   {
    "ticker": "VLO",
@@ -161,8 +233,16 @@
    "name": "Waste Connections, Inc."
   },
   {
+   "ticker": "WM",
+   "name": "WASTE MANAGEMENT INC"
+  },
+  {
    "ticker": "WMT",
    "name": "Walmart Inc."
+  },
+  {
+   "ticker": "ZS",
+   "name": "Zscaler, Inc."
   },
   {
    "ticker": "ZTS",
@@ -201,5 +281,5 @@
    "help": "BBW SPLC   Suppliers, customers and concentration statements, each with its source sentence."
   }
  ],
- "built": "2026-12-13"
+ "built": "2026-12-14"
 }

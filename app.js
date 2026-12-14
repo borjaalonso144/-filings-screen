@@ -706,10 +706,11 @@ function drawSPLC(data, payload) {
     return drawSections(data);
   }
 
+  const nameOf = (party) => party.in_terminal
+    ? el("a", { href: "#", title: `Open ${party.ticker}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); load(party.ticker, "SPLC"); } }, `${party.name} ›`)
+    : party.name;
   const partyRow = (group, party) => {
-    const name = party.in_terminal
-      ? el("a", { href: "#", title: `Open ${party.ticker}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); load(party.ticker, "SPLC"); } }, `${party.name} ›`)
-      : party.name;
+    const name = nameOf(party);
     const within = party.part_of || party.inside;
     const row = el("div", { class: within ? "party part" : "party",
         title: party.part_of ? `Part of ${party.part_of}` : party.inside ? "Already counted in the lines above: those add up to the total without it" : "" },
@@ -734,7 +735,7 @@ function drawSPLC(data, payload) {
       group.parties.filter((p) => p.share !== undefined || p.text).map((p) => partyRow(group, p)),
       group.parties.some((p) => p.share === undefined && !p.text)
         ? el("div", { class: "names" }, group.parties.filter((p) => p.share === undefined && !p.text)
-            .map((p) => el("span", { class: "name" }, partyRow(group, p).firstChild.childNodes[0]))) : null,
+            .map((p) => el("span", { class: "name" }, nameOf(p)))) : null,
       group.excerpt ? el("div", { class: "excerpt" }, group.excerpt) : null,
       group.parties.some((p) => p.inside) ? el("div", { class: "of" },
         "The first lines add up to the total. A line marked \"included above\" is an amount the company also gives, already counted inside them.") : null,
