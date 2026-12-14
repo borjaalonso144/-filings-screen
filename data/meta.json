@@ -281,6 +281,11 @@
    "help": "BBW COMPS   The company beside the competitors its annual report names (and the stored companies that name it), each for its newest fiscal year: size, growth, margins, cash flow against income, working capital in days, debt less cash and, on the private copy, market value and multiples. Every figure is the same line of that company's CANVAS; select it to go there. Fiscal years and currencies differ and are shown in the headings."
   },
   {
+   "code": "OWN",
+   "title": "Holders, insiders and short interest",
+   "help": "BBW OWN   Who holds the company: the investment managers that report a holding on form 13F, largest first, with the change since the quarter before; insiders' purchases and sales; the proxy statement's paragraphs on large holders; Schedule 13D and 13G filings; and, on the private copy, the shares sold short at each FINRA settlement date. 13F is a floor, not the whole register: long positions of large managers only, filed up to 45 days late."
+  },
+  {
    "code": "GP",
    "title": "Price chart",
    "help": "BBW GP   The share price, one close a week, over the years on file, with a mark on each day the company filed an annual or interim report or announced results. Prices are not from a filing (see the source under the chart) and are not part of the public copy."

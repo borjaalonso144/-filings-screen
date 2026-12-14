@@ -1141,9 +1141,12 @@ function sectionTable(section) {
       // an interest rate keeps its decimals (4.75%, not 4.8%)
       const text = blank ? "—" : typeof cell.value !== "number" ? cell.value
         : cell.unit === "%" ? `${Number(cell.value.toFixed(3))}%` : fmt(cell.value, cell.unit, isMoney(cell.unit) ? t.scale || 1 : 1);
-      const td = el("td", { class: blank ? "blank" : "reported", title: blank ? "Not tagged in this report" : "" }, text);
+      const td = el("td", { class: blank ? "blank" : cell.calculated ? "derived" : "reported", title: blank ? "No figure" : "" }, text);
       if (!blank) {
-        td.addEventListener("click", () => { focusCell(td); showItem(section, { ...cell, label: `${row.label} · ${t.columns[i]}` }); });
+        // a cell's own source, or its row's (one filing behind a whole row) with what the column adds
+        const source = cell.source || { ...(row.source || {}),
+          note: [row.source && row.source.note, t.column_notes && t.column_notes[i]].filter(Boolean).join(" ") };
+        td.addEventListener("click", () => { focusCell(td); showItem(section, { ...cell, source, label: `${row.label} · ${t.columns[i]}` }); });
         navRow.push(td);
       }
       tr.append(td);
@@ -1153,7 +1156,7 @@ function sectionTable(section) {
   }
   const words = { 1: "", 1000: " in thousands", 1000000: " in millions" }[t.scale || 1] || "";
   const head = el("tr", {}, el("th", { class: "label" }, el("span", { class: "detail" },
-    units.size ? `${[...units].join(", ")}${words}; rates in %` : "")), t.columns.map((c) => el("th", { class: "period" }, c)));
+    units.size ? `${[...units].join(", ")}${words}` : "")), t.columns.map((c) => el("th", { class: "period" }, c)));
   return el("div", { class: "inset" }, el("table", { class: "grid" }, el("thead", {}, head), body));
 }
 
@@ -1364,7 +1367,7 @@ function drawSPLC(data, payload) {
   window.addEventListener("resize", draw);
 }
 
-const RENDERERS = { FA: drawFA, CANVAS: drawFA, SCION: drawSections, DES: drawSections, DEBT: drawSections, COMPS: drawCOMPS,
+const RENDERERS = { FA: drawFA, CANVAS: drawFA, SCION: drawSections, DES: drawSections, DEBT: drawSections, OWN: drawSections, COMPS: drawCOMPS,
                     SPLC: drawSPLC, GP: drawGP };
 
 /* ---------- keyboard ------------------------------------------------------- */
