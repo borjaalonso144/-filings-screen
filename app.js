@@ -13,6 +13,9 @@ const state = {
   fa: { stmt: "IS", view: "A", basis: null, vintage: "LATEST", show: "VAL" },
   canvas: { view: "Q" },   // CANVAS: Q recent quarters, A fiscal years
   splc: "MAP",             // SPLC opens as the picture when one is stored; LIST shows every fact
+  chart: { on: false, picked: {} },   // FA and CANVAS: lines drawn as a chart, remembered per screen
+  gp: "5Y",                // GP: the span of the price chart
+  screen: null, universe: null,   // SCREEN: the filters chosen, and the market-wide table once loaded
   nav: [],                 // rows of focusable elements, for arrow keys
   cursor: { r: 0, c: 0 },
   history: [], historyAt: -1,
@@ -115,11 +118,12 @@ function runCommand(text) {
   say("");
   if (words[0] === "HELP" || words[0] === "?") return showHelp();
   if (words[0] === "THEME") return nextScheme();
+  if (words[0] === "SCREEN") { state.screen = state.screen || freshScreen(); return showScreen(); }
   if (SCHEMES.includes(words[0].toLowerCase())) return setScheme(words[0].toLowerCase());
 
   const tickers = state.meta.companies.map((c) => c.ticker);
   const codes = state.meta.functions.map((f) => f.code);
-  let ticker = state.ticker, fn = state.fn, rest = words;
+  let ticker = state.ticker, fn = state.fn === "SCREEN" ? null : state.fn, rest = words;   // SCREEN is not about one company
 
   if (tickers.includes(words[0])) { ticker = words[0]; rest = words.slice(1); if (!rest.length) fn = fn || "DES"; }
   if (rest.length && codes.includes(rest[0])) { fn = rest[0]; rest = rest.slice(1); }
@@ -257,10 +261,12 @@ function drawNav() {
   const nav = $("nav");
   const picker = el("select", { "aria-label": "Company" },
     state.meta.companies.map((c) => el("option", { value: c.ticker, selected: c.ticker === state.ticker ? "" : null }, c.ticker)));
-  picker.addEventListener("change", () => load(picker.value, state.fn || "DES"));
+  picker.addEventListener("change", () => load(picker.value, RENDERERS[state.fn] ? state.fn : "DES"));
   nav.replaceChildren(picker, ...state.meta.functions
-    .filter((f) => RENDERERS[f.code] && f.code !== "GP")
-    .map((f) => button(f.code, f.code === state.fn, () => load(state.ticker, f.code), f.title)));
+    .filter((f) => RENDERERS[f.code])
+    .map((f) => button(f.code, f.code === state.fn, () => load(state.ticker || picker.value, f.code), f.title)),
+    // not about one company: the market-wide table
+    button("SCREEN", state.fn === "SCREEN", () => runCommand("SCREEN"), "Find companies across the market by what they report"));
 }
 
 /* ---------- cursor and source drawer ------------------------------------- */
@@ -284,7 +290,11 @@ function focusCell(node) {
 }
 
 function openDrawer(...children) {
-  children.unshift(el("button", { class: "close", onclick: closeDrawer }, "Close"));
+  // Two ways to set the panel's width: these buttons, or dragging its left edge.
+  children.unshift(el("div", { class: "panel-tools" },
+    el("button", { title: "Make the panel wider", "aria-label": "Make the panel wider", onclick: () => stepDrawer(+1) }, "◀ wider"),
+    el("button", { title: "Make the panel narrower", "aria-label": "Make the panel narrower", onclick: () => stepDrawer(-1) }, "narrower ▶"),
+    el("button", { class: "close", onclick: closeDrawer }, "Close")));
   drawer.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   drawer.hidden = false; drawer.scrollTop = 0; grip.hidden = false;
 }
@@ -302,6 +312,10 @@ function setDrawerWidth(width, keep) {
   grip.setAttribute("aria-valuenow", px);
   if (keep) { try { localStorage.setItem(DRAWER_KEY, String(px)); } catch (problem) { /* not stored: fine */ } }
 }
+function stepDrawer(direction) {
+  // a quarter of the screen at a time, so three clicks go from the usual width to nearly full screen
+  setDrawerWidth(drawer.getBoundingClientRect().width + direction * Math.max(160, Math.round(window.innerWidth / 4)), true);
+}
 function resetDrawerWidth() {
   document.documentElement.style.removeProperty("--drawer");
   try { localStorage.removeItem(DRAWER_KEY); } catch (problem) { /* nothing stored */ }
@@ -312,22 +326,42 @@ function resetDrawerWidth() {
   if (saved) setDrawerWidth(saved, false);
   let dragging = false, from = 0, moved = false;
   const widthAt = (event) => window.innerWidth - event.clientX;      // the panel sits against the right edge
-  grip.addEventListener("pointerdown", (event) => {
-    dragging = true; moved = false; from = event.clientX; grip.setPointerCapture(event.pointerId);
+  // The drag is followed on the whole window, not only on the edge itself:
+  // some browsers stop sending moves to a thin element once the pointer has
+  // left it. Mouse, pen and touch all arrive as pointer events; where a
+  // browser has none, plain mouse and touch events do the same.
+  const begin = (x, event) => {
+    dragging = true; moved = false; from = x;
     grip.classList.add("dragging"); document.body.classList.add("resizing");
-  });
-  grip.addEventListener("pointermove", (event) => {
+    if (event && event.cancelable) event.preventDefault();             // no text selection, no page scroll
+  };
+  const move = (x) => {
     if (!dragging) return;
-    if (Math.abs(event.clientX - from) > 3) moved = true;            // a click on the edge is not a drag
-    if (moved) setDrawerWidth(widthAt(event), false);
-  });
-  const stop = (event) => {
+    if (Math.abs(x - from) > 3) moved = true;                          // a click on the edge is not a drag
+    if (moved) setDrawerWidth(window.innerWidth - x, false);
+  };
+  const stop = (x) => {
     if (!dragging) return;
     dragging = false; grip.classList.remove("dragging"); document.body.classList.remove("resizing");
-    if (moved) setDrawerWidth(widthAt(event), true);
+    if (moved) setDrawerWidth(window.innerWidth - (x === null ? window.innerWidth - drawer.getBoundingClientRect().width : x), true);
   };
-  grip.addEventListener("pointerup", stop);
-  grip.addEventListener("pointercancel", stop);
+  if (window.PointerEvent) {
+    grip.addEventListener("pointerdown", (event) => {
+      if (event.button) return;                                         // left button, finger or pen only
+      try { grip.setPointerCapture(event.pointerId); } catch (problem) { /* the window listeners below still follow it */ }
+      begin(event.clientX, event);
+    });
+    window.addEventListener("pointermove", (event) => move(event.clientX));
+    window.addEventListener("pointerup", (event) => stop(event.clientX));
+    window.addEventListener("pointercancel", () => stop(null));
+  } else {
+    grip.addEventListener("mousedown", (event) => begin(event.clientX, event));
+    window.addEventListener("mousemove", (event) => move(event.clientX));
+    window.addEventListener("mouseup", (event) => stop(event.clientX));
+    grip.addEventListener("touchstart", (event) => begin(event.touches[0].clientX, event), { passive: false });
+    window.addEventListener("touchmove", (event) => { if (dragging) move(event.touches[0].clientX); }, { passive: true });
+    window.addEventListener("touchend", () => stop(null));
+  }
   grip.addEventListener("dblclick", resetDrawerWidth);
   grip.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -376,6 +410,338 @@ function taggedBlock(src) {
   ];
 }
 
+
+/* ---------- charts ---------------------------------------------------------
+
+   Drawn in the page from the figures already on screen: nothing is fetched
+   and nothing is estimated. Money amounts are bars, everything else (%,
+   days, multiples, per-share figures) is a line, and figures in different
+   units get a chart of their own, each with its own scale, so a margin is
+   never squeezed flat under a revenue bar. A missing figure is a gap, not a
+   zero. */
+
+const SERIES_COLOURS = ["#e8891d", "#3d9be9", "#3fae5a", "#a56de2", "#e0524d", "#2fb5a8", "#c9b037", "#d66fb0"];
+const SVG = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...children) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v);
+  for (const child of children.flat()) if (child !== null && child !== undefined && child !== false)
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  return node;
+}
+
+function unitFamily(unit) {
+  if (isMoney(unit)) return unit;                                   // each currency its own chart
+  if (unit === "%" || unit === "points") return "%";
+  if (unit && unit.includes("/")) return "per share";
+  return unit || "number";
+}
+
+/* Round steps for an axis: 1, 2 or 5 times a power of ten. */
+function axisTicks(low, high, about) {
+  if (low === high) { high = high + Math.abs(high || 1); low = Math.min(0, low); }
+  const rough = (high - low) / about, power = Math.pow(10, Math.floor(Math.log10(rough)));
+  const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= rough);
+  const ticks = [];
+  // from the step at or below the lowest figure to the step at or above the highest: nothing is drawn off the chart
+  for (let t = Math.floor(low / step + 1e-9) * step; ; t += step) {
+    ticks.push(Math.abs(t) < step * 1e-9 ? 0 : t);
+    if (t >= high - step * 1e-9) break;
+  }
+  return ticks;
+}
+
+/* series: [{label, unit, colour, values: [number|null], soft: [bool]}]; labels: one per column. */
+function drawSeriesChart(box, labels, series, scale, onRemove) {
+  box.replaceChildren();
+  if (!series.length) {
+    box.append(el("div", { class: "chart-empty" }, "Select the name of a line in the table to draw it here. Select it again to take it off."));
+    return;
+  }
+  const families = [...new Set(series.map((s) => unitFamily(s.unit)))];
+  const width = Math.max(560, Math.min(view.clientWidth - 44, Math.max(900, labels.length * 96 + 110)));
+  const left = 78, right = 14, top = 12, bottom = 26, height = 230;
+  const step = (width - left - right) / labels.length;
+  for (const family of families) {
+    const own = series.filter((s) => unitFamily(s.unit) === family);
+    const bars = isMoney(family) || family === "shares";
+    const all = own.flatMap((s) => s.values.filter((v) => v !== null));
+    if (!all.length) continue;
+    const ticks = axisTicks(Math.min(0, ...all), Math.max(0, ...all), 4);
+    const low = ticks[0], high = ticks[ticks.length - 1];
+    const y = (v) => top + (height - top - bottom) * (1 - (v - low) / (high - low));
+    const show = (v) => (bars ? fmt(v, own[0].unit, isMoney(family) ? scale : 1)
+      : family === "%" ? `${Number(v.toFixed(1))}%` : family === "x" ? `${Number(v.toFixed(1))}x` : String(Number(v.toFixed(2))));
+    const pane = svg("svg", { class: "chart-pane", width, height, viewBox: `0 0 ${width} ${height}`, role: "img",
+      "aria-label": `${own.map((s) => s.label).join(", ")} by period` });
+    for (const t of ticks) {
+      pane.append(svg("line", { x1: left, x2: width - right, y1: y(t), y2: y(t), class: t === 0 ? "axis zero" : "axis" }),
+        svg("text", { x: left - 8, y: y(t) + 4, class: "tick", "text-anchor": "end" }, show(t)));
+    }
+    const every = Math.ceil(labels.length / Math.max(1, Math.floor((width - left - right) / 92)));
+    labels.forEach((label, i) => {
+      if (i % every === 0) pane.append(svg("text", { x: left + step * (i + 0.5), y: height - 8, class: "tick", "text-anchor": "middle" }, label));
+    });
+    own.forEach((s, n) => {
+      if (bars) {
+        const bar = Math.max(3, Math.min(26, (step * 0.78) / own.length));
+        s.values.forEach((v, i) => {
+          if (v === null) return;                                    // a gap, not a zero
+          const x = left + step * (i + 0.5) - (bar * own.length) / 2 + bar * n;
+          pane.append(svg("rect", { x, y: Math.min(y(v), y(0)), width: bar - 1, height: Math.max(1, Math.abs(y(v) - y(0))),
+            fill: s.colour, opacity: s.soft[i] ? 0.55 : 1, "stroke-dasharray": s.soft[i] ? "3 2" : null, stroke: s.soft[i] ? s.colour : null },
+            svg("title", {}, `${s.label} · ${labels[i]}: ${show(v)}${s.soft[i] ? " (calculated)" : ""}`)));
+        });
+      } else {
+        let path = "", pen = false;
+        s.values.forEach((v, i) => {
+          if (v === null) { pen = false; return; }
+          path += `${pen ? "L" : "M"}${left + step * (i + 0.5)},${y(v)}`; pen = true;
+        });
+        pane.append(svg("path", { d: path, fill: "none", stroke: s.colour, "stroke-width": 2 }));
+        s.values.forEach((v, i) => {
+          if (v !== null) pane.append(svg("circle", { cx: left + step * (i + 0.5), cy: y(v), r: 3.5, fill: s.colour },
+            svg("title", {}, `${s.label} · ${labels[i]}: ${show(v)}`)));
+        });
+      }
+    });
+    const words = { 1: "", 1000: " in thousands", 1000000: " in millions" }[scale] || "";
+    const caption = isMoney(family) ? `${family}${words}` : family === "%" ? "per cent" : family === "x" ? "times" : family;
+    box.append(el("div", { class: "chart-block" },
+      el("div", { class: "chart-legend" }, el("span", { class: "chart-unit" }, caption),
+        own.map((s) => el("button", { title: "Take this line off the chart", onclick: () => onRemove(s) },
+          el("span", { class: "swatch", style: `background:${s.colour}` }), s.label, " ×"))),
+      pane));
+  }
+}
+
+/* The numbers the table shows for one row, as plain numbers for the chart. */
+function plotValues(row, data, pct, grw, base) {
+  const number = (text) => (text === null || text === "n.m." ? null : (text.startsWith("(") ? -1 : 1) * parseFloat(text.replace(/[(),%]/g, "")));
+  return row.cells.map((cell, i) => {
+    if (cell.kind === "blank") return null;
+    if (pct) return number(percentOf(row, cell, base.cells[i]));
+    if (grw) return number(changeFrom(cell, (row.year_earlier || [])[i]));
+    return shown(row, cell.value);
+  });
+}
+
+/* GP: the weekly closes as a line, with a mark on each reporting day. */
+function drawGP(data) {
+  if (data.blank) { view.append(el("div", { class: "section" }, el("div", { class: "empty" }, `— ${data.reason}`))); return; }
+  const spans = [["1Y", 1], ["3Y", 3], ["5Y", 5], ["ALL", 99]];
+  const chosen = state.gp || "5Y";
+  context.append(el("div", { class: "group" }, el("span", {}, "Span"),
+    spans.map(([name]) => button(name, name === chosen, () => { state.gp = name; load(state.ticker, "GP"); }))));
+  const last = data.closes[data.closes.length - 1][0];
+  const years = spans.find(([name]) => name === chosen)[1];
+  const from = `${Number(last.slice(0, 4)) - years}${last.slice(4)}`;
+  const closes = data.closes.filter(([d]) => d >= from);
+  const box = el("div", { class: "chart", id: "chart" });
+  view.append(el("div", { class: "section" }, el("h2", {}, `Share price, ${data.currency || ""} per share, weekly closes`), box,
+    el("div", { class: "section-note" }, `${data.note} Source: ${data.source || "price source"}, downloaded ${day(data.retrieved)}.`
+      + (data.splits.length ? ` Share splits in the period: ${data.splits.map(([d, r]) => `${day(d)} (${r} for 1)`).join(", ")}.` : ""))));
+  // as wide as the section it sits in, so nothing is drawn and then shrunk
+  const width = Math.max(560, Math.min(view.clientWidth - 60, 1080)), height = 420, left = 70, right = 16, top = 14, bottom = 44;
+  const time = (d) => Date.parse(d), t0 = time(closes[0][0]), t1 = time(last);
+  const x = (d) => left + (width - left - right) * ((time(d) - t0) / Math.max(1, t1 - t0));
+  const values = closes.map(([, c]) => c);
+  const ticks = axisTicks(Math.min(...values) * 0.97, Math.max(...values), 5).filter((t) => t >= 0);
+  const low = ticks[0], high = ticks[ticks.length - 1];
+  const y = (v) => top + (height - top - bottom) * (1 - (v - low) / (high - low));
+  const pane = svg("svg", { class: "chart-pane", width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Share price by week" });
+  for (const t of ticks) pane.append(svg("line", { x1: left, x2: width - right, y1: y(t), y2: y(t), class: "axis" }),
+    svg("text", { x: left - 8, y: y(t) + 4, class: "tick", "text-anchor": "end" }, String(Number(t.toFixed(2)))));
+  for (let year = Number(closes[0][0].slice(0, 4)) + 1; year <= Number(last.slice(0, 4)); year++) {
+    const at = x(`${year}-01-01`);
+    pane.append(svg("line", { x1: at, x2: at, y1: top, y2: height - bottom, class: "axis" }),
+      svg("text", { x: at + 4, y: height - bottom + 14, class: "tick" }, String(year)));
+  }
+  pane.append(svg("path", { d: closes.map(([d, c], i) => `${i ? "L" : "M"}${x(d).toFixed(1)},${y(c).toFixed(1)}`).join(""),
+    fill: "none", stroke: SERIES_COLOURS[0], "stroke-width": 1.8 }));
+  // each reporting day: a mark under the line; results announcements stand taller
+  for (const event of data.events.filter((e) => e.date >= closes[0][0])) {
+    const results = event.what.startsWith("Results");
+    pane.append(svg("line", { x1: x(event.date), x2: x(event.date), y1: height - bottom + (results ? 18 : 22), y2: height - bottom + 30,
+      stroke: results ? SERIES_COLOURS[1] : "currentColor", "stroke-width": results ? 2 : 1, class: "event" },
+      svg("title", {}, `${day(event.date)}: ${event.what}`)));
+  }
+  // the pointer reads the week under it
+  const read = svg("text", { x: left + 6, y: top + 12, class: "tick readout" }, `${day(last)}: ${values[values.length - 1]}`);
+  const guide = svg("line", { y1: top, y2: height - bottom, class: "axis zero", visibility: "hidden" });
+  pane.append(guide, read);
+  pane.addEventListener("pointermove", (event) => {
+    const at = (event.clientX - pane.getBoundingClientRect().left) * (width / pane.getBoundingClientRect().width);
+    let best = closes[0];
+    for (const point of closes) if (Math.abs(x(point[0]) - at) < Math.abs(x(best[0]) - at)) best = point;
+    guide.setAttribute("x1", x(best[0])); guide.setAttribute("x2", x(best[0])); guide.setAttribute("visibility", "visible");
+    const near = data.events.filter((e) => Math.abs(time(e.date) - time(best[0])) <= 4 * 86400000).map((e) => e.what);
+    read.textContent = `week to ${day(best[0])}: ${best[1]}${near.length ? "  ·  " + near.join("; ") : ""}`;
+  });
+  box.append(pane, el("div", { class: "chart-legend" },
+    el("span", {}, el("span", { class: "swatch", style: `background:${SERIES_COLOURS[1]}` }), "results announced"),
+    el("span", {}, el("span", { class: "swatch thin" }), "annual or interim report filed"),
+    el("span", { class: "chart-unit" }, "move the pointer over the chart to read a week")));
+}
+
+
+/* ---------- SCREEN: finding companies ---------------------------------------
+
+   One table of every listed company that reports to the SEC under US rules
+   in dollars (fetch_screen.py), filtered and sorted here in the page. Each
+   figure is the one the company tagged in its annual report; the ratios are
+   plain arithmetic on two of them and say so. No prices: this finds
+   companies by what they report. */
+
+const M = 1e6;
+const ratio = (a, b) => (a === null || b === null || !b ? null : (a / b) * 100);
+const SCREEN_METRICS = [
+  ["revenue", "Revenue", "$m", (r) => r.revenue],
+  ["revenue_growth", "Revenue growth", "%", (r) => (r.revenue_prior > 0 && r.revenue !== null ? (r.revenue / r.revenue_prior - 1) * 100 : null)],
+  ["gross_margin", "Gross profit / revenue", "%", (r) => (r.revenue > 0 ? ratio(r.gross_profit, r.revenue) : null)],
+  ["operating_margin", "Operating income / revenue", "%", (r) => (r.revenue > 0 ? ratio(r.operating_income, r.revenue) : null)],
+  ["net_margin", "Net income / revenue", "%", (r) => (r.revenue > 0 ? ratio(r.net_income, r.revenue) : null)],
+  ["net_income", "Net income", "$m", (r) => r.net_income],
+  ["net_income_growth", "Net income growth", "%", (r) => (r.net_income_prior > 0 && r.net_income !== null ? (r.net_income / r.net_income_prior - 1) * 100 : null)],
+  ["operating_cash_flow", "Operating cash flow", "$m", (r) => r.operating_cash_flow],
+  ["cash_conversion", "Operating cash flow / net income", "%", (r) => (r.net_income > 0 ? ratio(r.operating_cash_flow, r.net_income) : null)],
+  ["free_cash_flow", "Operating cash flow less capital expenditure", "$m",
+    (r) => (r.operating_cash_flow === null || r.capital_expenditure === null ? null : r.operating_cash_flow - r.capital_expenditure)],
+  ["fcf_margin", "Free cash flow / revenue", "%",
+    (r) => (r.revenue > 0 && r.operating_cash_flow !== null && r.capital_expenditure !== null ? ((r.operating_cash_flow - r.capital_expenditure) / r.revenue) * 100 : null)],
+  ["assets", "Total assets", "$m", (r) => r.assets],
+  ["equity", "Shareholders' equity", "$m", (r) => r.equity],
+  ["roe", "Net income / equity", "%", (r) => (r.equity > 0 ? ratio(r.net_income, r.equity) : null)],
+  ["cash", "Cash", "$m", (r) => r.cash],
+  ["debt", "Debt, as tagged", "$m", (r) => r.debt],
+  ["net_cash", "Cash less debt", "$m", (r) => (r.cash === null || r.debt === null ? null : r.cash - r.debt)],
+  ["net_cash_share", "Cash less debt / total assets", "%", (r) => (r.assets > 0 && r.cash !== null && r.debt !== null ? ((r.cash - r.debt) / r.assets) * 100 : null)],
+  ["liabilities_share", "Liabilities / total assets", "%", (r) => (r.assets > 0 ? ratio(r.liabilities, r.assets) : null)],
+];
+const SCREEN_SHOWN = ["revenue", "revenue_growth", "gross_margin", "operating_margin", "net_margin", "free_cash_flow", "net_cash", "roe"];
+const SCREEN_ROWS = 300;
+
+async function showScreen() {
+  state.fn = "SCREEN";
+  closeDrawer(); view.replaceChildren(); context.replaceChildren(); state.nav = []; state.cursor = { r: 0, c: 0 };
+  location.hash = "SCREEN"; drawNav();
+  $("where").replaceChildren(el("b", {}, "SCREEN"), " Find companies by what they report");
+  if (!state.universe) {
+    view.append(el("div", { class: "section" }, el("div", { class: "empty" }, "Loading the market-wide table…")));
+    try {
+      const raw = await (await fetch(ONLINE ? "data/screen.json" : "/api/screen")).json();
+      if (raw.error) { view.replaceChildren(el("div", { class: "error" }, raw.error)); return; }
+      raw.records = raw.rows.map((row) => Object.fromEntries(raw.fields.map((f, i) => [f, row[i] === undefined ? null : row[i]])));
+      state.universe = raw;
+    } catch (problem) {
+      view.replaceChildren(el("div", { class: "error" }, ONLINE ? "The market-wide table is not part of this copy."
+        : "The market-wide table could not be loaded. Run: python3 fetch_screen.py")); return;
+    }
+  }
+  drawScreen();
+}
+
+function drawScreen() {
+  const data = state.universe, s = state.screen;
+  const metric = (id) => SCREEN_METRICS.find((m) => m[0] === id);
+  const stored = new Set(state.meta.companies.map((c) => c.ticker));
+  view.replaceChildren(); state.nav = [];
+  const industries = {};
+  for (const r of data.records) if (r.sic) industries[r.sic] = (industries[r.sic] || 0) + 1;
+  const again = () => { drawScreen(); };
+  const input = (value, placeholder, on, width) => {
+    const node = el("input", { type: "text", value: value ?? "", placeholder, style: `width:${width || 90}px` });
+    node.addEventListener("change", () => { on(node.value.trim()); again(); });
+    return node;
+  };
+  const select = (value, options, on) => {
+    const node = el("select", {}, options.map(([v, text]) => el("option", { value: v, selected: v === value ? "" : null }, text)));
+    node.addEventListener("change", () => { on(node.value); again(); });
+    return node;
+  };
+  const metricOptions = [["", "—"]].concat(SCREEN_METRICS.map((m) => [m[0], `${m[1]} (${m[2]})`]));
+  const storedBox = el("input", { type: "checkbox" });
+  storedBox.checked = s.stored;
+  storedBox.addEventListener("change", () => { s.stored = storedBox.checked; again(); });
+  const form = el("div", { class: "screen-form" },
+    el("label", {}, "Name or ticker ", input(s.q, "any", (v) => { s.q = v; }, 150)),
+    el("label", {}, "Industry ", select(s.sic, [["", `all ${Object.keys(industries).length} industries`]].concat(
+      Object.keys(industries).sort((a, b) => (data.industries[a] || a).localeCompare(data.industries[b] || b))
+        .map((code) => [code, `${data.industries[code] || "code " + code} (${industries[code]})`])), (v) => { s.sic = v; })),
+    el("label", {}, storedBox, " only companies stored in the tool"),
+    s.filters.map((f, i) => el("div", { class: "screen-filter" },
+      select(f.metric, metricOptions, (v) => { f.metric = v; }),
+      " from ", input(f.min, "no lower limit", (v) => { f.min = v; }),
+      " to ", input(f.max, "no upper limit", (v) => { f.max = v; }),
+      f.metric ? el("span", { class: "dim" }, metric(f.metric)[2] === "%" ? " per cent" : " USD millions") : null)),
+    el("div", { class: "screen-filter" }, "Sort by ", select(s.sort, SCREEN_METRICS.map((m) => [m[0], m[1]]), (v) => { s.sort = v; }),
+      " ", select(s.desc ? "d" : "a", [["d", "largest first"], ["a", "smallest first"]], (v) => { s.desc = v === "d"; }),
+      " ", el("button", { onclick: () => { state.screen = freshScreen(); again(); } }, "Clear")));
+  const number = (text) => (text === "" || text === null || text === undefined || isNaN(Number(String(text).replace(/,/g, ""))) ? null : Number(String(text).replace(/,/g, "")));
+  const value = (m, r) => { const v = m[3](r); return v === null || v === undefined || !isFinite(v) ? null : m[2] === "$m" ? v / M : v; };
+  const q = s.q.toUpperCase();
+  let found = data.records.filter((r) => (!q || r.ticker === q || (r.name || "").toUpperCase().includes(q) || (q.length <= 5 && (r.ticker || "").startsWith(q)))
+    && (!s.sic || r.sic === s.sic) && (!s.stored || stored.has(r.ticker)));
+  for (const f of s.filters) {
+    if (!f.metric) continue;
+    const m = metric(f.metric), low = number(f.min), high = number(f.max);
+    if (low === null && high === null) continue;
+    // a company with no figure for the measure is left out: its answer is unknown, not zero
+    found = found.filter((r) => { const v = value(m, r); return v !== null && (low === null || v >= low) && (high === null || v <= high); });
+  }
+  const by = metric(s.sort);
+  found.sort((a, b) => { const x = value(by, a), y = value(by, b); return x === null ? 1 : y === null ? -1 : s.desc ? y - x : x - y; });
+  const columns = [...new Set(SCREEN_SHOWN.concat(s.sort, s.filters.map((f) => f.metric).filter(Boolean)))].map(metric);
+  const head = el("tr", {}, el("th", { class: "label" }, `${found.length.toLocaleString("en-US")} of ${data.records.length.toLocaleString("en-US")} companies`,
+    el("span", { class: "detail" }, found.length > SCREEN_ROWS ? `the first ${SCREEN_ROWS} shown: narrow the search to see the rest` : "all shown")),
+    el("th", { class: "period" }, "Industry"), el("th", { class: "period" }, "Year ended"),
+    columns.map((m) => el("th", { class: m[0] === s.sort ? "period sorted" : "period", title: `Sort by ${m[1]}` ,
+      onclick: () => { if (s.sort === m[0]) s.desc = !s.desc; else { s.sort = m[0]; s.desc = true; } again(); } },
+      el("span", { class: "top" }, m[1]), m[2] === "%" ? "%" : "USD m", m[0] === s.sort ? (s.desc ? " ▼" : " ▲") : "")));
+  const body = el("tbody");
+  for (const r of found.slice(0, SCREEN_ROWS)) {
+    const tr = el("tr", { class: stored.has(r.ticker) ? "stored" : "" },
+      el("th", { class: "label", title: r.name }, el("b", {}, r.ticker), `  ${r.name}`),
+      el("td", { class: "text", title: data.industries[r.sic] || "" }, (data.industries[r.sic] || r.sic || "—").slice(0, 34)),
+      el("td", { class: "text" }, day(r.year_end)),
+      columns.map((m) => { const v = value(m, r);
+        return el("td", { class: v === null ? "blank" : m[2] === "%" || ["free_cash_flow", "net_cash"].includes(m[0]) ? "derived" : "reported" },
+          v === null ? "—" : m[2] === "%" ? fmt(v, "%") : fmt(v, "USD", 1)); }));
+    tr.addEventListener("click", () => { focusCell(tr.firstChild); showScreenCompany(r, value); });
+    body.append(tr); state.nav.push([tr.firstChild]);
+  }
+  view.append(el("div", { class: "notice plain" }, `${data.about} Built ${day(data.built)}. Ratios are arithmetic on two of those figures (shown in italics). `
+    + "A company with no figure for a measure you filter on is left out, not counted as zero. No prices here: this finds companies by what they report."),
+    form, el("table", { class: "grid screen" }, el("thead", {}, head), body));
+}
+
+function freshScreen() {
+  return { q: "", sic: "", stored: false, sort: "revenue", desc: true,
+           filters: [{ metric: "", min: "", max: "" }, { metric: "", min: "", max: "" }, { metric: "", min: "", max: "" }] };
+}
+
+function showScreenCompany(r, value) {
+  const data = state.universe, isStored = state.meta.companies.some((c) => c.ticker === r.ticker);
+  const folder = `https://www.sec.gov/Archives/edgar/data/${r.cik}/${String(r.accn || "").replace(/-/g, "")}/`;
+  const list = el("dl", {});
+  for (const m of SCREEN_METRICS) {
+    const v = value(m, r);
+    list.append(el("dt", {}, m[1]), el("dd", { class: v === null ? "dim" : "" }, v === null ? "not tagged, or cannot be calculated" : m[2] === "%" ? fmt(v, "%") : `${fmt(v, "USD", 1)} USD m`));
+  }
+  openDrawer(el("h3", {}, `${r.ticker}  ${r.name}`),
+    el("div", { class: "sub" }, `${data.industries[r.sic] || "industry code " + (r.sic || "not given")} · ${r.exchange || "exchange not given"} · ${r.place || ""}`),
+    el("div", { class: "big" }, `Fiscal year ended ${day(r.year_end)}`),
+    isStored ? el("div", { class: "links" }, el("a", { href: "#", onclick: (e) => { e.preventDefault(); load(r.ticker, "DES"); } }, `Open ${r.ticker} in the tool`))
+      : el("div", { class: "sub" }, `Not stored in the tool. To add it: python3 fetch.py ${r.ticker}`),
+    el("h4", {}, "As reported, and calculated from it"), list,
+    el("h4", {}, "Source"),
+    el("div", {}, "Each amount is the figure the company tagged in its annual report, as the SEC publishes it for all companies. "
+      + "Where a company uses one of several usual tags, the first it has is taken: "
+      + Object.entries(data.tags).map(([field, tags]) => `${field.replace(/_/g, " ")}: ${tags.join(", ")}`).join("; ") + "."),
+    el("div", { class: "links" }, link(folder, "The annual report's folder on sec.gov"),
+      link(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${r.cik}&type=10-K`, "All its annual reports")));
+}
+
 /* ---------- FA ------------------------------------------------------------ */
 
 function button(label, on, action, title) {
@@ -395,7 +761,9 @@ function drawFA(data) {
     el("div", { class: "group" }, el("span", {}, "Periods"),
       button("Q", data.view === "quarterly", setCanvas("Q"), "Single quarters, as far back as the stored filings go"),
       button("A", data.view === "annual", setCanvas("A"), "Fiscal years")),
-    el("div", { class: "group" }, button("COPY", false, copyTable, "Copy this table, to paste into a spreadsheet")),
+    el("div", { class: "group" }, button("COPY", false, copyTable, "Copy this table, to paste into a spreadsheet"),
+      button("CHART", state.chart.on, () => { state.chart.on = !state.chart.on; load(state.ticker, "CANVAS"); },
+        "Draw lines of this table as a chart: select a line's name to add it or take it off")),
   ] : [
     el("div", { class: "group" }, el("span", {}, "Statement"),
       data.statements.map((s) => button(s.id, s.id === data.statement.id, set("stmt", s.id), s.title))),
@@ -412,7 +780,9 @@ function drawFA(data) {
       button("VAL", !pct && !grw, set("show", "VAL"), "Amounts as reported"),
       button("PCT", pct, set("show", "PCT"), base.available ? `Each line as a percentage of ${base.label}` : base.reason),
       button("GRW", grw, set("show", "GRW"), "Change from the same period a year earlier")),
-    el("div", { class: "group" }, button("COPY", false, copyTable, "Copy this table, to paste into a spreadsheet")),
+    el("div", { class: "group" }, button("COPY", false, copyTable, "Copy this table, to paste into a spreadsheet"),
+      button("CHART", state.chart.on, () => { state.chart.on = !state.chart.on; load(state.ticker, "FA"); },
+        "Draw lines of this table as a chart: select a line's name to add it or take it off")),
   ];
   context.append(...groups.filter(Boolean));
   if (!canvas) f.basis = data.basis === "ytd" ? "YTD" : data.basis === "quarter" ? "QTR" : f.basis;
@@ -429,6 +799,43 @@ function drawFA(data) {
     th.addEventListener("click", () => showPeriod(col, data));
     head.append(th);
   }
+  // CHART: the lines picked on this screen, drawn above the table from the same figures.
+  const charting = state.chart.on;
+  const chartKey = canvas ? `CANVAS/${data.view}` : `FA/${data.statement.id}/${data.view}`;
+  const rowKey = (row) => `${row.label}|${row.dims ? JSON.stringify(row.dims) : ""}`;
+  const numeric = (row) => row.cells.some((cell) => cell.kind !== "blank");
+  if (charting && !state.chart.picked[chartKey]) {
+    // to begin with: the line percentages are taken of (revenue, total assets), and the first total after it
+    const lines = data.rows.filter((row) => !row.heading && numeric(row));
+    const first = lines.find((row) => base.available && row.concepts && row.concepts.includes(base.concept)) || lines[0];
+    const second = lines.find((row) => row !== first && row.total && isMoney((row.cells.find((c) => c.kind !== "blank") || {}).unit));
+    state.chart.picked[chartKey] = [first, second].filter(Boolean).map(rowKey);
+  }
+  const picked = charting ? state.chart.picked[chartKey] : [];
+  const chartBox = charting ? el("div", { class: "chart", id: "chart" }) : null;
+  const redraw = () => {
+    const labels = data.columns.map((col) => col.header.bottom.replace(/^(ended|at) /, ""));
+    const series = picked.map((key, n) => {
+      const row = data.rows.find((r) => !r.heading && rowKey(r) === key);
+      if (!row) return null;
+      const unit = (pct || grw) ? "%" : (row.cells.find((cell) => cell.kind !== "blank") || {}).unit;
+      return { key, label: row.label, unit, colour: SERIES_COLOURS[n % SERIES_COLOURS.length],
+               values: plotValues(row, data, pct, grw, base), soft: row.cells.map((cell) => cell.kind === "derived" || pct || grw) };
+    }).filter(Boolean);
+    drawSeriesChart(chartBox, labels, series, data.scale, (s) => toggle(s.key));
+    body.querySelectorAll("tr[data-key]").forEach((tr) => {
+      const at = picked.indexOf(tr.dataset.key);
+      tr.classList.toggle("charted", at >= 0);
+      tr.style.setProperty("--series", at >= 0 ? SERIES_COLOURS[at % SERIES_COLOURS.length] : "transparent");
+    });
+  };
+  const toggle = (key) => {
+    const at = picked.indexOf(key);
+    if (at >= 0) picked.splice(at, 1); else if (picked.length < SERIES_COLOURS.length) picked.push(key);
+    else say(`At most ${SERIES_COLOURS.length} lines at a time: take one off first.`);
+    redraw();
+  };
+  if (charting) view.append(chartBox);
   const body = el("tbody");
   for (const row of data.rows) {
     if (row.heading) {
@@ -473,9 +880,15 @@ function drawFA(data) {
       td.addEventListener("click", () => { focusCell(td); showCell(row, data.columns[i], cell, data); });
       tr.append(td); navRow.push(td);
     });
+    if (charting && numeric(row)) {
+      tr.dataset.key = rowKey(row);
+      tr.firstChild.classList.add("pick");
+      tr.firstChild.addEventListener("click", () => toggle(rowKey(row)));
+    }
     body.append(tr); state.nav.push(navRow);
   }
-  view.append(el("table", { class: "grid" }, el("thead", {}, head), body));
+  view.append(el("table", { class: charting ? "grid charting" : "grid" }, el("thead", {}, head), body));
+  if (charting) redraw();
   view.append(el("div", { class: "legend" },
     el("span", {}, "1,234  reported in a filing"),
     el("span", { class: "derived" }, "1,234  derived by subtraction from two reported figures"),
@@ -625,14 +1038,17 @@ function showCell(row, col, cell, data) {
       if (cell.restated) parts.push(el("div", { class: "warn" },
         "Filings do not agree on this figure. This can be a restatement, a reclassification or a tagging error; the tool does not judge which."));
       const table = el("table");
+      const otherTag = cell.history.some((h) => h.concept !== cell.source.concept);
       for (const h of cell.history) {
         table.append(el("tr", { class: h.filing.accn === cell.source.filing.accn ? "chosen" : "" },
           el("td", { class: "num" }, fmt(shown(row, h.value), h.unit, data.scale) + (h.rounded ? " ≈" : "")),
           el("td", {}, h.filing.form), el("td", {}, `filed ${day(h.filing.filed)}`),
-          el("td", {}, h.filing.urls.inline_viewer ? link(h.filing.urls.inline_viewer, "open") : "")));
+          el("td", {}, h.filing.urls.inline_viewer ? link(h.filing.urls.inline_viewer, "open") : ""),
+          otherTag ? el("td", { class: "sub" }, h.concept === cell.source.concept ? "" : `tag: ${h.concept.split(":").pop()}`) : null));
       }
       parts.push(table, el("div", { class: "sub" }, "Highlighted: the filing whose value is shown in the table."
-        + (cell.history.some((h) => h.rounded) ? " ≈ marks a filing that only gives the figure rounded." : "")));
+        + (cell.history.some((h) => h.rounded) ? " ≈ marks a filing that gives the figure less exactly than its own statements do, or only rounded; such a figure is not the one shown when another filing states it." : "")
+        + (otherTag ? " The company tagged this same printed line differently in some filings; the tag is given where it differs." : "")));
     }
   }
   openDrawer(parts);
@@ -665,13 +1081,18 @@ function showItem(section, item) {
   for (const part of [].concat(src.quote || [])) parts.push(el("blockquote", {}, part));
   if (src.where) parts.push(el("div", { class: "sub" }, src.where));
   if (src.concept) parts.push(el("dl", {}, el("dt", {}, "Tag"), el("dd", {}, src.concept),
-    el("dt", {}, "Period"), el("dd", {}, periodText(src))));
+    el("dt", {}, "Period"), el("dd", {}, periodText(src)),
+    src.value !== undefined && src.value !== item.value && el("dt", {}, "As filed"),
+    src.value !== undefined && src.value !== item.value && el("dd", {}, exact(src.value, src.unit)),
+    src.dims && el("dt", {}, "Tagged for"),
+    src.dims && el("dd", {}, Object.entries(src.dims).map(([axis, member]) => `${axis} = ${member}`).join(", "))));
   if (src.filing) parts.push(filingBlock(src.filing));
   if (src.url) parts.push(el("div", {}, src.kind, src.retrieved ? `, retrieved ${day(src.retrieved)}` : ""),
     el("div", { class: "links" }, link(src.url, "Open on sec.gov")));
   if (src.note) parts.push(el("div", {}, src.note));
   if (src.screen) parts.push(el("div", { class: "links" },
-    el("a", { href: "#", onclick: (e) => { e.preventDefault(); runCommand(`${state.ticker} ${src.screen}`); } }, `Open ${src.screen}`)));
+    el("a", { href: "#", onclick: (e) => { e.preventDefault(); runCommand(`${src.ticker || state.ticker} ${src.screen}`); } },
+      `Open ${src.ticker ? src.ticker + " " : ""}${src.screen}`)));
   if (!src.quote && !src.filing && !src.url && !src.note && !(src.where)) parts.push(el("div", {}, "No source stored."));
   openDrawer(parts);
 }
@@ -680,7 +1101,8 @@ function drawSections(data) {
   for (const section of data.sections) {
     const box = el("div", { class: "section" }, el("h2", {}, section.title),
       section.note ? el("div", { class: "section-note" }, section.note) : null);
-    if (!section.items.length) box.append(el("div", { class: "empty" }, `— ${section.blank_reason || "Nothing stored."}`));
+    if (section.table) box.append(sectionTable(section));
+    else if (!section.items.length) box.append(el("div", { class: "empty" }, `— ${section.blank_reason || "Nothing stored."}`));
     for (const item of section.items) {
       const blank = item.value === null || item.value === undefined;
       const node = el("div", { class: "item", title: blank ? item.reason : "" },
@@ -688,7 +1110,7 @@ function drawSections(data) {
       node.addEventListener("click", () => { focusCell(node); showItem(section, item); });
       box.append(node); state.nav.push([node]);
     }
-    if (section.notes_key) box.append(notesBox(section.notes_key));
+    if (section.notes_key) box.append(notesBox(section.notes_key, section.notes_placeholder, section.notes_rows));
     view.append(box);
   }
   if (data.filings) {
@@ -704,20 +1126,105 @@ function drawSections(data) {
   }
 }
 
+/* A small table inside a section (what falls due year by year; each
+   borrowing with its amount and rate). Every figure opens its own source. */
+function sectionTable(section) {
+  const t = section.table;
+  const units = new Set();
+  const body = el("tbody");
+  for (const row of t.rows) {
+    const tr = el("tr", {}, el("th", { class: "label wrap", title: row.label }, row.label));
+    const navRow = [];
+    row.cells.forEach((cell, i) => {
+      const blank = !cell || cell.value === null || cell.value === undefined;
+      if (!blank && isMoney(cell.unit)) units.add(cell.unit);
+      // an interest rate keeps its decimals (4.75%, not 4.8%)
+      const text = blank ? "—" : typeof cell.value !== "number" ? cell.value
+        : cell.unit === "%" ? `${Number(cell.value.toFixed(3))}%` : fmt(cell.value, cell.unit, isMoney(cell.unit) ? t.scale || 1 : 1);
+      const td = el("td", { class: blank ? "blank" : "reported", title: blank ? "Not tagged in this report" : "" }, text);
+      if (!blank) {
+        td.addEventListener("click", () => { focusCell(td); showItem(section, { ...cell, label: `${row.label} · ${t.columns[i]}` }); });
+        navRow.push(td);
+      }
+      tr.append(td);
+    });
+    body.append(tr);
+    if (navRow.length) state.nav.push(navRow);
+  }
+  const words = { 1: "", 1000: " in thousands", 1000000: " in millions" }[t.scale || 1] || "";
+  const head = el("tr", {}, el("th", { class: "label" }, el("span", { class: "detail" },
+    units.size ? `${[...units].join(", ")}${words}; rates in %` : "")), t.columns.map((c) => el("th", { class: "period" }, c)));
+  return el("div", { class: "inset" }, el("table", { class: "grid" }, el("thead", {}, head), body));
+}
+
+/* COMPS: one column per company, one row per line of the canvas. */
+function drawCOMPS(data) {
+  view.append(el("div", { class: "notice plain" }, data.note));
+  if (data.none_stored) view.append(el("div", { class: "notice" },
+    "None of this company's competitors is stored in the tool yet, so it stands alone here."
+    + (data.not_stored.length ? ` Its report names: ${data.not_stored.join(", ")}.` : "")));
+  else if (data.not_stored.length) view.append(el("div", { class: "notice plain" },
+    `Named in the report but not stored in the tool: ${data.not_stored.join(", ")}.`));
+  const head = el("tr", {}, el("th", { class: "label" }, "Newest fiscal year of each",
+    el("span", { class: "detail" }, "money in millions of each company's own currency")));
+  for (const col of data.columns) {
+    const th = el("th", { class: "period", title: `${col.name}: ${col.how}. Select to open this company.` },
+      el("span", { class: "top" }, col.ticker), col.year_end ? `FY to ${day(col.year_end)}` : "no annual report",
+      el("span", { class: "detail" }, `${col.currency || ""}${col.ticker === state.ticker ? "" : col.how.startsWith("named") ? " · named" : col.how.startsWith("its") ? " · names it" : " · same industry"}`));
+    th.addEventListener("click", () => load(col.ticker, "COMPS"));
+    head.append(th);
+  }
+  const body = el("tbody");
+  for (const row of data.rows) {
+    if (row.heading) {
+      body.append(el("tr", { class: "heading" }, el("th", { class: "label" }, row.heading),
+        el("td", { class: "filler", colspan: data.columns.length })));
+      continue;
+    }
+    const tr = el("tr", {}, el("th", { class: "label", title: row.label }, row.label));
+    const navRow = [];
+    row.cells.forEach((cell, i) => {
+      const col = data.columns[i];
+      const text = cell ? fmt(cell.value, cell.unit, isMoney(cell.unit) ? data.scale : 1) : "—";
+      const td = el("td", { class: cell ? (cell.calculated ? "derived" : "reported") : "blank",
+                            title: cell ? "" : "No figure on this company's canvas for its newest fiscal year" }, text);
+      if (cell) {
+        td.addEventListener("click", () => {
+          focusCell(td);
+          showItem({ title: `${col.ticker} ${col.name || ""}` }, {
+            label: row.label, value: cell.value, unit: cell.unit, as_of: col.year_end,
+            source: { note: `${cell.calculated ? "Calculated on" : "A tagged figure, shown on"} ${col.ticker}'s CANVAS screen as the line "${row.label}", `
+              + `for the fiscal year ended ${day(col.year_end)}. Open that screen and select the figure to see the filing behind it.`,
+              screen: "CANVAS A", ticker: col.ticker } });
+        });
+        navRow.push(td);
+      }
+      tr.append(td);
+    });
+    body.append(tr);
+    if (navRow.length) state.nav.push(navRow);
+  }
+  view.append(el("table", { class: "grid" }, el("thead", {}, head), body));
+}
+
 /* A place for the reader's own notes under a section of the research form.
    Kept in this browser only (it is not sent anywhere and not on other devices). */
-function notesBox(key) {
+function notesBox(key, placeholder, rows) {
   const name = `notes:${state.ticker}:${key}`;
   let saved = "", works = true;
   try { saved = localStorage.getItem(name) || ""; } catch (problem) { works = false; }
-  const area = el("textarea", { class: "notes", rows: saved ? Math.min(12, saved.split("\n").length + 1) : 2,
-    placeholder: works ? "Your notes on this section (kept in this browser only)" : "Notes cannot be saved in this browser" });
+  const least = rows || 2;                       // a box meant for a pasted transcript starts taller
+  const area = el("textarea", { class: "notes", rows: saved ? Math.max(least, Math.min(rows ? 24 : 12, saved.split("\n").length + 1)) : least,
+    placeholder: works ? (placeholder || "Your notes on this section (kept in this browser only)") : "Notes cannot be saved in this browser" });
   area.value = saved;
-  area.addEventListener("input", () => { try { localStorage.setItem(name, area.value); } catch (problem) { /* not saved */ } });
-  return area;
+  const full = el("div", { class: "notes-warning", hidden: true },
+    "This browser has no room left to keep what you typed: it is on screen now but will not be there next time. Copy it somewhere safe.");
+  area.addEventListener("input", () => {
+    try { localStorage.setItem(name, area.value); full.hidden = true; } catch (problem) { full.hidden = !works; }
+  });
+  return rows ? el("div", {}, area, full) : area;
 }
 
-function drawGP(data) { view.append(el("div", { class: "section" }, el("div", { class: "empty" }, `— ${data.reason}`))); }
 function drawUnknown() { view.append(el("div", { class: "error" }, "The screen does not know how to draw this function yet.")); }
 
 function showHelp() {
@@ -857,7 +1364,8 @@ function drawSPLC(data, payload) {
   window.addEventListener("resize", draw);
 }
 
-const RENDERERS = { FA: drawFA, CANVAS: drawFA, SCION: drawSections, DES: drawSections, SPLC: drawSPLC, GP: drawGP };
+const RENDERERS = { FA: drawFA, CANVAS: drawFA, SCION: drawSections, DES: drawSections, DEBT: drawSections, COMPS: drawCOMPS,
+                    SPLC: drawSPLC, GP: drawGP };
 
 /* ---------- keyboard ------------------------------------------------------- */
 
@@ -900,7 +1408,8 @@ document.addEventListener("keydown", (event) => {
   // pop up) and online (a page inside another page may not take focus itself).
   if (!ONLINE && !("ontouchstart" in window)) cmd.focus();
   const parts = decodeURIComponent(location.hash.slice(1)).split("-").filter(Boolean);
-  if (parts.length >= 2) runCommand(parts.join(" "));
+  if (parts[0] === "SCREEN") runCommand("SCREEN");
+  else if (parts.length >= 2) runCommand(parts.join(" "));
   else if (state.meta.companies.length === 1) runCommand(`${state.meta.companies[0].ticker} DES`);
   else showHelp();
 })();

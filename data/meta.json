@@ -271,9 +271,19 @@
    "help": "BBW SCION   The company-research form, field by field, filled with what the filings report: tagged figures, the report's own paragraphs, and the list of 8-K, proxy, registration and insider filings with their links. Judgements are left to you; each section has a box for your own notes, kept in this browser."
   },
   {
+   "code": "DEBT",
+   "title": "Debt and what falls due",
+   "help": "BBW DEBT   What the company owes and when: debt, lease and cash balances; the year-by-year schedule of debt principal, lease payments and purchase commitments falling due; each borrowing the debt note tags (amount, interest rate, fair value, credit-line limit and unused part); what the debt costs; and the report's own paragraphs on debt, covenants and liquidity. All from tagged figures and the report's text; ratings and bond prices are not in filings and are left blank."
+  },
+  {
+   "code": "COMPS",
+   "title": "Beside its competitors",
+   "help": "BBW COMPS   The company beside the competitors its annual report names (and the stored companies that name it), each for its newest fiscal year: size, growth, margins, cash flow against income, working capital in days, debt less cash and, on the private copy, market value and multiples. Every figure is the same line of that company's CANVAS; select it to go there. Fiscal years and currencies differ and are shown in the headings."
+  },
+  {
    "code": "GP",
    "title": "Price chart",
-   "help": "BBW GP   Not available: no price source is configured."
+   "help": "BBW GP   The share price, one close a week, over the years on file, with a mark on each day the company filed an annual or interim report or announced results. Prices are not from a filing (see the source under the chart) and are not part of the public copy."
   },
   {
    "code": "SPLC",

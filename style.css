@@ -66,13 +66,21 @@ main { display: flex; min-height: 0; }
 #drawer { width: var(--drawer, 420px); max-width: calc(100vw - 220px); flex: none; overflow: auto;
           background: var(--panel); padding: 14px 16px 30px; }
 #drawer[hidden] { display: none; }
-#grip { flex: none; width: 9px; cursor: col-resize; touch-action: none; position: relative;
-        background: var(--panel); border-left: 1px solid var(--line); }
+#grip { flex: none; width: 14px; cursor: col-resize; touch-action: none; position: relative; z-index: 4;
+        background: var(--raise); border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+        user-select: none; -webkit-user-select: none; }
 #grip[hidden] { display: none; }
-#grip::after { content: ""; position: absolute; left: 3px; top: calc(50% - 22px); width: 2px; height: 44px;
-               border-radius: 1px; background: var(--faint); }
-#grip:hover, #grip:focus-visible, #grip.dragging { background: var(--raise); }
+/* the part that is drawn: a handle in the middle of the edge */
+#grip::after { content: ""; position: absolute; left: 4px; top: calc(50% - 34px); width: 4px; height: 68px;
+               border-radius: 2px; background: var(--dim); }
+/* the part that takes the pointer: wider than what is drawn, so the edge is easy to catch */
+#grip::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; right: -8px; }
+#grip:hover, #grip:focus-visible, #grip.dragging { background: var(--line); }
 #grip:hover::after, #grip:focus-visible::after, #grip.dragging::after { background: var(--accent); }
+.panel-tools { display: flex; gap: 6px; justify-content: flex-end; margin: -4px 0 10px; }
+.panel-tools button { background: transparent; color: var(--dim); border: 1px solid var(--line); font: inherit;
+                      padding: 2px 10px; cursor: pointer; border-radius: 2px; white-space: nowrap; }
+.panel-tools button:hover { color: var(--text); border-color: var(--accent); }
 body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
 body.resizing #view, body.resizing #drawer { pointer-events: none; }
 
@@ -161,15 +169,14 @@ table.grid { border-collapse: separate; border-spacing: 0; margin-top: 10px; }
   #hints span:not(#message) { display: none; }
   #drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(var(--drawer, 440px), 92vw); max-width: 92vw;
             z-index: 10; box-shadow: -12px 0 30px var(--shadow); }
-  #grip { position: fixed; top: 0; bottom: 0; right: min(var(--drawer, 440px), 92vw); z-index: 11; width: 14px; }
+  #grip { position: fixed; top: 0; bottom: 0; right: min(var(--drawer, 440px), 92vw); z-index: 11; width: 18px; }
   #drawer .close { display: block; }
   .item { grid-template-columns: 1fr; gap: 0; padding: 4px 6px; }
   /* Line names wrap, so more columns of numbers fit beside them. */
   .grid th.label { min-width: 230px; max-width: 230px; white-space: normal; }
   .grid th, .grid td { padding-left: 8px; padding-right: 8px; }
 }
-#drawer .close { display: none; float: right; background: transparent; color: var(--dim);
-                 border: 1px solid var(--line); font: inherit; padding: 2px 10px; cursor: pointer; }
+#drawer .close { display: none; }
 @media (pointer: coarse) {
   .grid th, .grid td { padding-top: 5px; padding-bottom: 5px; }
   #context button, #nav button, #nav select { padding: 5px 11px; }
@@ -236,7 +243,7 @@ table.grid { border-collapse: separate; border-spacing: 0; margin-top: 10px; }
 .grid tr.heading td.filler { cursor: default; }
 .grid tr.heading:hover th.label, .grid tr.heading:hover td { background: var(--bg) !important; }
 /* Text under a wide table stays in place when the table is scrolled sideways. */
-#view > .legend, #view > .canvas-notes, #view > .notice { position: sticky; left: 0; box-sizing: border-box; width: fit-content; max-width: 100%; }
+#view > .legend, #view > .canvas-notes, #view > .notice, #view > .screen-form { position: sticky; left: 0; box-sizing: border-box; width: fit-content; max-width: 100%; }
 #view > .canvas-notes { max-width: min(1100px, 100%); margin-left: 14px; }
 
 /* The reader's notes on the research form */
@@ -244,4 +251,41 @@ textarea.notes { display: block; width: calc(100% - 28px); max-width: 1090px; ma
   background: var(--panel); color: var(--text); border: 1px solid var(--line); font: inherit; resize: vertical; }
 textarea.notes:focus { outline: 1px solid var(--accent); }
 #drawer blockquote { white-space: pre-wrap; }
+.notes-warning { color: var(--changed); margin: 4px 14px 0; }
+/* a table inside a section: as wide as its content, with the page's own scrolling */
+.inset { margin: 6px 14px 10px; overflow-x: auto; max-width: 1150px; }
+.inset .grid th.label { max-width: 520px; min-width: 260px; }
+.inset .grid thead th { position: static; }
+/* ---- the market-wide screen ---- */
+.screen-form { margin: 8px 14px 10px; display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; color: var(--dim); max-width: 1500px; }
+.screen-form .screen-filter { flex-basis: 100%; }
+.screen-form input[type=text], .screen-form select, .screen-form button { background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); font: inherit; padding: 2px 6px; border-radius: 2px; }
+.screen-form select { max-width: 420px; }
+.grid.screen tbody tr { cursor: pointer; }
+.grid.screen td.text { text-align: left; color: var(--dim); }
+.grid.screen tr.stored th.label b { color: var(--accent); }
+.grid.screen th.sorted .top { color: var(--accent); }
+.grid.screen thead th.period { cursor: pointer; }
+/* ---- charts ---- */
+.chart { margin: 10px 14px 4px; position: sticky; left: 14px; width: fit-content; max-width: calc(100% - 28px); }
+.chart-block { margin-bottom: 6px; }
+.chart-pane { display: block; max-width: 100%; height: auto; color: var(--dim); }
+.chart-pane .axis { stroke: var(--line); stroke-width: 1; }
+.chart-pane .axis.zero { stroke: var(--faint); }
+.chart-pane .tick { fill: var(--dim); font: calc(var(--size) - 1.5px) var(--mono); }
+.chart-pane .readout { fill: var(--text); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; color: var(--dim); margin: 2px 0 4px; }
+.chart-legend button { background: transparent; color: var(--text); border: 1px solid var(--line); font: inherit; padding: 1px 8px;
+                       cursor: pointer; border-radius: 2px; }
+.chart-legend button:hover { border-color: var(--accent); }
+.chart-unit { color: var(--faint); letter-spacing: .04em; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+.swatch.thin { width: 2px; background: var(--dim); }
+.chart-empty { color: var(--dim); padding: 8px 0; }
+.grid.charting th.label.pick { cursor: pointer; }
+.grid.charting tr[data-key] th.label { box-shadow: inset 4px 0 0 var(--series, transparent); }
+.grid.charting th.label.pick:hover { color: var(--accent); }
+.notice.plain { background: transparent; color: var(--dim); border: 0; padding-top: 6px; padding-bottom: 0; max-width: 1100px; }
+.notes-warning[hidden] { display: none; }
 .grid th.label .filing-name { display: block; color: var(--faint); font-size: calc(var(--size) - 2px); overflow: hidden; text-overflow: ellipsis; }
