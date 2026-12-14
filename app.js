@@ -186,11 +186,36 @@ function restoreFilings(node, filings, sources) {
   }
 }
 
+/* The lines that add up to a total are written once per company (bundle.sums)
+   and referred to by number from each row; inside them, titles, tags and
+   line names are numbers into bundle.names, and a weight of 1 is left out.
+   This puts everything back the way the local server sends it. */
+function unpackSums(bundle) {
+  const names = bundle.names || [], sums = bundle.sums || [];
+  const unpack = (group) => {
+    group.where = names[group.where];
+    for (const column of Object.keys(group.where_in || {})) group.where_in[column] = names[group.where_in[column]];
+    for (const part of group.parts) {
+      if (part.weight === undefined) part.weight = 1;
+      if (part.concept !== undefined) { part.concept = names[part.concept]; part.label = names[part.label]; }
+      (part.adds_up || []).forEach(unpack);
+    }
+  };
+  restoreFilings(sums, bundle.filings, bundle.sources || []);
+  sums.forEach(unpack);
+  for (const view of Object.values(bundle.views)) {
+    for (const row of (view.result && view.result.rows) || []) {
+      if (row.adds_up) row.adds_up = row.adds_up.map((n) => sums[n]);
+    }
+  }
+}
+
 async function getBundle(ticker) {
   if (!bundles[ticker]) {
     const bundle = await (await fetch(`data/${ticker}.json`)).json();
     restoreFilings(bundle.sources || [], bundle.filings, []);
     restoreFilings(bundle.views, bundle.filings, bundle.sources || []);
+    unpackSums(bundle);
     bundles[ticker] = bundle;
   }
   return bundles[ticker];
@@ -226,6 +251,9 @@ async function getPayload(ticker, fn, args) {
       full.result.rows[r].cells[c] = cell;
     }
     for (const [r, list] of Object.entries(stored.year_earlier || {})) full.result.rows[Number(r)].year_earlier = list;
+    // The lines that add up to a total are worked out for the latest-filed figures only.
+    for (const row of full.result.rows) { delete row.adds_up; delete row.counts_in; }
+    delete full.result.counted;
     if (stored.percent_base) full.result.percent_base = stored.percent_base;
     bundle.views[key] = full;
   }
@@ -836,6 +864,17 @@ function drawFA(data) {
     redraw();
   };
   if (charting) view.append(chartBox);
+  state.cellNodes = new Map();          // each row's cells on screen, so a part of a sum can be opened from the panel
+  if (!data.counted) {
+    // the other way round: for each line, the totals of this statement it counts toward
+    data.counted = true;
+    data.rows.forEach((row, at) => (row.adds_up || []).forEach((group) => {
+      if (group.on_statement) group.parts.forEach((part) => {
+        const line = part.row === undefined ? null : data.rows[part.row];
+        if (line) (line.counts_in = line.counts_in || []).push({ row: at, weight: part.weight, columns: group.columns });
+      });
+    }));
+  }
   const body = el("tbody");
   for (const row of data.rows) {
     if (row.heading) {
@@ -857,9 +896,10 @@ function drawFA(data) {
     if (row.label_tagged) about.push(`Name as printed on the page. The filing's label file calls this line: ${row.label_tagged}`);
     if (!row.in_latest) about.push("This line is not in the newest filing.");
     if (row.negated) about.push("Shown with the sign reversed, as on the printed statement.");
+    if (row.adds_up) about.push("Σ The filing sets out which lines add up to this one: select a figure to see them.");
     const tr = el("tr", { class: row.total ? "total" : "" },
       // a line for two classes at once has a long name whose end tells the lines apart: let it wrap
-      el("th", { class: row.dims && Object.keys(row.dims).length > 1 ? "label wrap" : "label", title: about.join("\n"),
+      el("th", { class: (row.dims && Object.keys(row.dims).length > 1 ? "label wrap" : "label") + (row.adds_up ? " sums" : ""), title: about.join("\n"),
                  style: `padding-left:${14 + 14 * row.indent}px` },
          row.label, !row.in_latest && el("span", { class: "old", title: "Not in the newest filing" }, " †"),
          row.mixed_tags && el("span", { class: "old" }, " ‡"),
@@ -885,7 +925,7 @@ function drawFA(data) {
       tr.firstChild.classList.add("pick");
       tr.firstChild.addEventListener("click", () => toggle(rowKey(row)));
     }
-    body.append(tr); state.nav.push(navRow);
+    body.append(tr); state.nav.push(navRow); state.cellNodes.set(row, navRow);
   }
   view.append(el("table", { class: charting ? "grid charting" : "grid" }, el("thead", {}, head), body));
   if (charting) redraw();
@@ -895,6 +935,7 @@ function drawFA(data) {
     el("span", {}, el("span", { class: "dot" }), "filings report different values for this period"),
     el("span", {}, "—  no value: select the cell to see why"),
     !canvas && el("span", {}, "†  line not in the newest filing"),
+    !canvas && data.rows.some((row) => row.adds_up) && el("span", {}, "Σ  the filing sets out which lines add up to this one: select a figure to see them"),
     canvas && el("span", { class: "derived" }, "12.3%  ·  45 (days)  ·  6.7 pts  comparison calculated from the lines above"),
     canvas && el("span", {}, "‡  row uses more than one tag across periods"),
     pct && el("span", { class: "pct" }, `12.3%  share of ${base.label}, calculated`),
@@ -1025,6 +1066,14 @@ function showCell(row, col, cell, data) {
       el("div", { class: "sub" }, `Calculated, not reported. ${base.label} is ${baseCell.kind === "derived" ? "itself calculated from reported figures" : "as tagged"} (${base.concept}).`));
   }
 
+  const at = data.columns.indexOf(col);
+  parts.push(sumBlocks(row, cell, at, col, data, { label: row.label, open: () => showCell(row, col, cell, data) }));
+  if (data.vintage === "original" && !data.canvas) parts.push(el("div", { class: "sub" },
+    "Which lines add up to a total is shown in the LATEST view, for the latest-filed figures."));
+  const into = (row.counts_in || []).filter((entry) => entry.columns.includes(at) && data.rows[entry.row]);
+  if (into.length) parts.push(el("h4", {}, "Counts toward"), into.map((entry) => el("div", {},
+    entry.weight < 0 ? "subtracted in  " : "added in  ", partLink(data.rows[entry.row].label, () => openRowCell(data.rows[entry.row], at)))));
+
   if (cell.kind === "derived") {
     parts.push(el("h4", {}, "How it was derived"), el("div", {}, cell.formula));
     if (cell.note) parts.push(el("div", { class: "sub" }, cell.note));
@@ -1041,16 +1090,150 @@ function showCell(row, col, cell, data) {
       const otherTag = cell.history.some((h) => h.concept !== cell.source.concept);
       for (const h of cell.history) {
         table.append(el("tr", { class: h.filing.accn === cell.source.filing.accn ? "chosen" : "" },
-          el("td", { class: "num" }, fmt(shown(row, h.value), h.unit, data.scale) + (h.rounded ? " ≈" : "")),
+          el("td", { class: "num" }, fmt(shown(row, h.value), h.unit, data.scale) + (h.rounded ? " ≈" : "") + (h.elsewhere ? " ◦" : "")),
           el("td", {}, h.filing.form), el("td", {}, `filed ${day(h.filing.filed)}`),
           el("td", {}, h.filing.urls.inline_viewer ? link(h.filing.urls.inline_viewer, "open") : ""),
           otherTag ? el("td", { class: "sub" }, h.concept === cell.source.concept ? "" : `tag: ${h.concept.split(":").pop()}`) : null));
       }
       parts.push(table, el("div", { class: "sub" }, "Highlighted: the filing whose value is shown in the table."
         + (cell.history.some((h) => h.rounded) ? " ≈ marks a filing that gives the figure less exactly than its own statements do, or only rounded; such a figure is not the one shown when another filing states it." : "")
+        + (cell.history.some((h) => h.elsewhere) ? " ◦ marks a filing that gives a figure for this date somewhere other than its balance sheet (the opening balance of a cash flow statement, a statement of equity, a note). The table does not use it: the other lines of that balance sheet were not restated with it." : "")
         + (otherTag ? " The company tagged this same printed line differently in some filings; the tag is given where it differs." : "")));
     }
   }
+  openDrawer(parts);
+}
+
+/* ---------- how a total adds up ---------------------------------------------
+
+   Every filing comes with the company's own statement of which lines add up
+   to which total (its calculation file). Where the filing behind a figure
+   sets such a sum out, the panel lists its lines with their figures for the
+   same period, adds them, and says whether they come to the reported figure.
+   Each line can be selected in turn, down to lines that appear only in a
+   note. The tool does no adding up of its own beyond that check, and never
+   changes a figure to make a sum work. */
+
+function filingOf(cell) {
+  // the filing a figure comes from; for a derived figure, that of the figure it starts from
+  for (let i = 0; cell && i < 4; i++) {
+    if (cell.source) return cell.source.filing;
+    cell = (cell.inputs || [])[0];
+  }
+  return null;
+}
+
+function partLink(text, open, title) {
+  return el("a", { href: "#", title, onclick: (event) => { event.preventDefault(); open(); } }, text);
+}
+
+function openRowCell(row, at) {
+  const cells = state.cellNodes && state.cellNodes.get(row);
+  if (!cells || !cells[at]) return;
+  cells[at].scrollIntoView({ block: "nearest", inline: "nearest" });
+  cells[at].click();
+}
+
+/* owner: a row of the table, or a part of a sum that is not on the table.
+   back: { label, open } of the figure this panel is about.
+   Every figure of a sum is the one in the filing that sets the sum out, for
+   the same period as the total. For a part that is a row of the table that
+   is normally the table's own figure; where it is not (a later filing
+   restated the line, or the table reads the line under another tag),
+   part.own gives that filing's figure. */
+function sumBlocks(owner, shownTotal, at, col, data, back) {
+  const sums = (owner.adds_up || []).filter((group) => group.columns.includes(at));
+  if (!sums.length || !shownTotal || shownTotal.kind === "blank") return [];
+  const out = [el("h4", {}, "How this total adds up")];
+  let reversed = !!owner.negated;
+  sums.forEach((group, n) => {
+    // the sum is taken from the filing behind the table's figure, or (totals) from the newest filing whose lines add up
+    const elsewhere = (group.totals || {})[at], total = elsewhere || shownTotal, filing = filingOf(total);
+    const slot = group.columns.indexOf(at), derived = total.kind === "derived";
+    const lines = group.parts.map((part) => {
+      const row = part.row === undefined ? null : data.rows[part.row];
+      if (!row) return { part, row, label: part.label, value: part.values[slot] ?? null, tableShows: null };
+      const inTable = row.cells[at], shown = inTable && inTable.kind !== "blank" ? inTable.value : null;
+      const own = !!part.own && at in part.own;
+      return { part, row, label: row.label, value: own ? part.own[at] : shown, tableShows: own && shown !== null ? inTable : null };
+    });
+    const times = {};
+    lines.forEach((line) => { times[line.label] = (times[line.label] || 0) + 1; });
+    let sum = 0, missing = 0;
+    const table = el("table", { class: "sum" });
+    for (const line of lines) {
+      const weight = line.part.weight, factor = Math.abs(weight) === 1 ? "" : ` × ${Math.abs(weight)}`;
+      if (line.value !== null) sum += weight * line.value; else missing++;
+      if (line.row && line.row.negated) reversed = true;
+      const tag = line.row ? line.row.concepts[0] : line.part.concept;
+      const open = line.row ? () => openRowCell(line.row, at)
+        : () => showPart(line.part, line.value, total, at, col, data, back);
+      table.append(el("tr", {},
+        el("td", { class: "sign" }, weight < 0 ? "−" : "+"),
+        el("td", { class: "name" }, partLink(line.label + factor, open, line.row ? `Tag: ${tag}` : `Tag: ${tag}\nNot a line of this table: it is in the place named above.`),
+          // two lines of one sum with the same name: the tag tells them apart
+          times[line.label] > 1 && el("span", { class: "tag" }, tag.split(":").pop()),
+          !line.row && line.part.adds_up && line.part.adds_up.some((g) => g.columns.includes(at)) && el("span", { class: "more", title: "This line is itself a sum: select it to see its lines" }, " Σ"),
+          line.tableShows && el("span", { class: "tag" }, `the table shows ${fmt(line.tableShows.value, line.tableShows.unit, data.scale)} for this line, from another filing or tag`)),
+        el("td", { class: "num" + (derived && line.value !== null ? " derived" : ""),
+                   title: line.value !== null ? "" : "No figure is tagged for this line and period on its own in this filing." },
+          line.value !== null ? fmt(line.value, total.unit, data.scale) : "—")));
+    }
+    table.append(el("tr", { class: "rule" }, el("td", { class: "sign" }, "="), el("td", { class: "name" }, "These lines together"),
+      el("td", { class: "num" }, fmt(sum, total.unit, data.scale))));
+    table.append(el("tr", {}, el("td", {}, ""), el("td", { class: "name" }, `${back.label}, as ${derived ? "derived" : "reported"}`),
+      el("td", { class: "num" }, fmt(total.value, total.unit, data.scale))));
+    const gap = total.value - sum, exactly = Math.abs(gap) <= 1e-9 * Math.max(1, Math.abs(total.value));
+    const small = !exactly && !missing && isMoney(total.unit) && Math.abs(gap) <= 2 * (data.scale || 1);
+    const none = missing ? `${missing === 1 ? "One line has" : missing + " lines have"} no figure of ${missing === 1 ? "its" : "their"} own for this period (shown as —) and ${missing === 1 ? "is" : "are"} left out of the sum. ` : "";
+    const tableFiling = filingOf(shownTotal) || {};
+    out.push(n ? el("div", { class: "sub also" }, "The same total is also set out in another place:") : null,
+      el("div", { class: "sub" }, `As set out in the calculation file of the ${filing ? `${filing.form} filed ${day(filing.filed)}` : "filing"}, under “${(group.where_in || {})[at] || group.where}”`
+        + (group.on_statement ? "." : ", a table in the notes.") + (derived ? " Each figure below is derived the same way as the total." : " Every figure below is from that filing.")),
+      elsewhere && el("div", { class: "sub" }, `The table's figure for this period, ${fmt(shownTotal.value, shownTotal.unit, data.scale)}, is from the `
+        + `${tableFiling.form || "filing"} filed ${day(tableFiling.filed)}`
+        + (shownTotal.value === total.value ? ", which repeats the total without lines that add up to it. The lines are from the newest filing that gives them."
+          : `. That filing does not give lines that add up to it; the newest filing whose lines do add up reports ${fmt(total.value, total.unit, data.scale)}, and that sum is shown.`)),
+      table,
+      exactly && !missing ? el("div", { class: "adds" }, "✓ The lines add up to the figure exactly.")
+        : exactly ? el("div", { class: "adds" }, none + "✓ The lines that have a figure add up to the total.")
+        : el("div", { class: "warn" }, none + `The lines add up to ${fmt(sum, total.unit, data.scale)}, the figure is ${fmt(total.value, total.unit, data.scale)}: `
+            + `a difference of ${fmt(Math.abs(gap), total.unit, data.scale)}.`),
+      !exactly && el("div", { class: "sub" }, small ? "A difference this small is usually rounding in the filing itself. Nothing is adjusted."
+        : derived ? "Nothing is adjusted. This column is worked out by subtraction from more than one filing, and so is each line here. "
+            + "A line that one of those filings does not show has no figure, and where the filings group lines differently the lines do not add up to the total."
+        : "Nothing is adjusted. The filing may give a line only for a class (one segment, one kind of entity) or under another tag, or its own figures may not add up."));
+  });
+  if (reversed) out.push(el("div", { class: "sub" },
+    "Figures here are as tagged, so that the arithmetic can be followed: + is added, − is subtracted. The table prints some of these lines with the sign reversed."));
+  return out;
+}
+
+/* A line of a sum that is not on the table (it is printed in a note).
+   total: the total of the sum it belongs to, in the filing that sets the sum
+   out. The line's figure is in that same filing, for the same period. */
+function showPart(part, value, total, at, col, data, back) {
+  const here = { label: part.label, open: () => showPart(part, value, total, at, col, data, back) };
+  const parts = [el("h3", {}, part.label),
+    el("div", { class: "sub" }, `${col.header.top} ${col.header.bottom} · not a line of this table: part of ${back.label}`)];
+  if (value === null || value === undefined) {
+    parts.push(el("div", { class: "big" }, "—"), el("h4", {}, "Why this is empty"),
+      el("div", {}, "No figure is tagged for this line and period on its own in the filing that sets out the sum. The filing may give it only for a class (one country, one segment)."),
+      el("h4", {}, "Tag looked for"), el("div", {}, part.concept));
+  } else {
+    const derived = total.kind === "derived";
+    // the figure as a cell of its own: same filing, period and class as the total, under this line's tag
+    const cell = { kind: total.kind, value, unit: total.unit, inputs: total.inputs,
+                   source: total.source ? { ...total.source, concept: part.concept, concept_label: null, value } : undefined };
+    parts.push(el("div", { class: `big ${cell.kind}` }, fmt(value, cell.unit, data.scale)),
+      el("div", { class: "sub" }, exact(value, cell.unit) + (derived ? "  ·  DERIVED, not reported" : "  ·  as tagged")),
+      sumBlocks(part, cell, at, col, data, here));
+    if (cell.source) parts.push(el("h4", {}, "Source"), taggedBlock(cell.source));
+    else parts.push(el("h4", {}, "How it was derived"),
+      el("div", {}, `The same way as ${back.label}: ${total.formula || "by subtraction from reported figures"}, each taken for this line.`),
+      el("div", { class: "sub" }, `Tag: ${part.concept}`));
+  }
+  parts.push(el("div", { class: "links back" }, partLink(`← Back to ${back.label}`, back.open)));
   openDrawer(parts);
 }
 
@@ -1241,7 +1424,8 @@ function showHelp() {
     el("div", { class: "section" }, el("h2", {}, "Keys"),
       el("div", {}, "AMBER, DAY and NIGHT choose the colour scheme: DAY is for a lit room, NIGHT for a dark one."),
       el("div", {}, "Type anywhere to write a command, Enter to run it. Once a company is open you can type just the function (FA) or just an option (BS, Q, YTD, ORIG)."),
-      el("div", {}, "With the command bar empty: arrow keys move the highlight, Enter shows where the highlighted figure comes from, Esc closes the source panel."))));
+      el("div", {}, "With the command bar empty: arrow keys move the highlight, Enter shows where the highlighted figure comes from, Esc closes the source panel."),
+      el("div", {}, "On FA, a line marked Σ is a total the filing itself breaks down: select one of its figures to see the lines that add up to it, and select any of those to go on down."))));
 }
 
 /* ---------- SPLC: the supply-chain map -------------------------------------

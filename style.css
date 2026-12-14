@@ -289,3 +289,17 @@ textarea.notes:focus { outline: 1px solid var(--accent); }
 .notice.plain { background: transparent; color: var(--dim); border: 0; padding-top: 6px; padding-bottom: 0; max-width: 1100px; }
 .notes-warning[hidden] { display: none; }
 .grid th.label .filing-name { display: block; color: var(--faint); font-size: calc(var(--size) - 2px); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- how a total adds up (in the source panel) ---------------------------- */
+.grid th.label.sums::after { content: " Σ"; color: var(--faint); font-weight: 400; }
+#drawer table.sum { margin: 6px 0 8px; }
+#drawer table.sum td { white-space: normal; vertical-align: top; padding: 3px 8px 3px 0; }
+#drawer table.sum td.sign { width: 14px; color: var(--dim); white-space: nowrap; }
+#drawer table.sum td.num { white-space: nowrap; padding-right: 0; }
+#drawer table.sum td.num.derived { color: var(--derived); font-style: italic; }
+#drawer table.sum td.name .tag { display: block; color: var(--faint); font-size: calc(var(--size) - 2px); overflow-wrap: anywhere; }
+#drawer table.sum td.name .more { color: var(--faint); }
+#drawer table.sum tr.rule td { border-top: 1px solid var(--line); padding-top: 5px; }
+#drawer .adds { color: var(--label); margin: 4px 0 8px; }
+#drawer .sub.also { margin: 16px 0 2px; }
+#drawer .links.back { margin-top: 18px; }
