@@ -400,6 +400,7 @@ function drawFA(data) {
       : [row.label, `Tag: ${row.concepts.join("  |  earlier tag: ")}`];
     if (row.dims) about.push(`Breakdown: ${Object.entries(row.dims).map(([a, m]) => `${a} = ${m}`).join(", ")}`);
     if (row.label_filing) about.push(`Line name from the ${row.label_filing.form} filed ${day(row.label_filing.filed)}`);
+    if (row.label_tagged) about.push(`Name as printed on the page. The filing's label file calls this line: ${row.label_tagged}`);
     if (!row.in_latest) about.push("This line is not in the newest filing.");
     if (row.negated) about.push("Shown with the sign reversed, as on the printed statement.");
     const tr = el("tr", { class: row.total ? "total" : "" },
