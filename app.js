@@ -564,7 +564,7 @@ function plotValues(row, data, pct, grw, base) {
     if (cell.kind === "blank") return null;
     if (pct) return number(percentOf(row, cell, base.cells[i]));
     if (grw) return number(changeFrom(cell, (row.year_earlier || [])[i]));
-    return shown(row, cell.value);
+    return shown(row, cell.value, cell);
   });
 }
 
@@ -655,9 +655,9 @@ const SCREEN_METRICS = [
   ["equity", "Shareholders' equity", "$m", (r) => r.equity],
   ["roe", "Net income / equity", "%", (r) => (r.equity > 0 ? ratio(r.net_income, r.equity) : null)],
   ["cash", "Cash", "$m", (r) => r.cash],
-  ["debt", "Debt, as tagged", "$m", (r) => r.debt],
-  ["net_cash", "Cash less debt", "$m", (r) => (r.cash === null || r.debt === null ? null : r.cash - r.debt)],
-  ["net_cash_share", "Cash less debt / total assets", "%", (r) => (r.assets > 0 && r.cash !== null && r.debt !== null ? ((r.cash - r.debt) / r.assets) * 100 : null)],
+  ["debt", "Long-term debt, with the part due within a year", "$m", (r) => r.debt],
+  ["net_cash", "Cash less long-term debt", "$m", (r) => (r.cash === null || r.debt === null ? null : r.cash - r.debt)],
+  ["net_cash_share", "Cash less long-term debt / total assets", "%", (r) => (r.assets > 0 && r.cash !== null && r.debt !== null ? ((r.cash - r.debt) / r.assets) * 100 : null)],
   ["liabilities_share", "Liabilities / total assets", "%", (r) => (r.assets > 0 ? ratio(r.liabilities, r.assets) : null)],
 ];
 const SCREEN_SHOWN = ["revenue", "revenue_growth", "gross_margin", "operating_margin", "net_margin", "free_cash_flow", "net_cash", "roe"];
@@ -773,12 +773,15 @@ function showScreenCompany(r, value) {
   openDrawer(el("h3", {}, `${r.ticker}  ${r.name}`),
     el("div", { class: "sub" }, `${data.industries[r.sic] || "industry code " + (r.sic || "not given")} · ${r.exchange || "exchange not given"} · ${r.place || ""}`),
     el("div", { class: "big" }, `Fiscal year ended ${day(r.year_end)}`),
+    el("div", { class: "sub" }, "The SEC's file gives the month end nearest the company's own year end."),
     isStored ? el("div", { class: "links" }, el("a", { href: "#", onclick: (e) => { e.preventDefault(); load(r.ticker, "DES"); } }, `Open ${r.ticker} in the tool`))
       : el("div", { class: "sub" }, `Not stored in the tool. To add it: python3 fetch.py ${r.ticker}`),
     el("h4", {}, "As reported, and calculated from it"), list,
     el("h4", {}, "Source"),
-    el("div", {}, "Each amount is the figure the company tagged in its annual report, as the SEC publishes it for all companies. "
-      + "Where a company uses one of several usual tags, the first it has is taken: "
+    el("div", {}, "Every amount is from one filing, the annual report linked below: the figure on the face of its statements, "
+      + "for the company as a whole, as the SEC publishes it for all companies. The year before is that report's own comparative column. "
+      + "A later restatement is not in it. Debt here is long-term debt only: commercial paper and credit lines are not included. "
+      + "Where a company uses one of several usual tags, the first it has on its statements is taken: "
       + Object.entries(data.tags).map(([field, tags]) => `${field.replace(/_/g, " ")}: ${tags.join(", ")}`).join("; ") + "."),
     el("div", { class: "links" }, link(folder, "The annual report's folder on sec.gov"),
       link(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${r.cik}&type=10-K`, "All its annual reports")));
@@ -924,7 +927,7 @@ function drawFA(data) {
     const navRow = [];
     row.cells.forEach((cell, i) => {
       const share = pct ? percentOf(row, cell, base.cells[i]) : grw ? changeFrom(cell, (row.year_earlier || [])[i]) : null;
-      const text = cell.kind === "blank" ? "—" : (pct || grw) ? (share === null ? "—" : share) : fmt(shown(row, cell.value), cell.unit, data.scale);
+      const text = cell.kind === "blank" ? "—" : (pct || grw) ? (share === null ? "—" : share) : fmt(shown(row, cell.value, cell), cell.unit, data.scale);
       const why = pct ? "Not a money amount, or the base figure is missing for this period"
         : "The same period a year earlier is not on file for this line";
       const td = el("td", {
@@ -993,7 +996,7 @@ function drawCanvasNotes(data) {
 function percentOf(row, cell, baseCell) {
   if (!baseCell || baseCell.kind === "blank" || cell.kind === "blank") return null;
   if (!isMoney(cell.unit) || cell.unit !== baseCell.unit || !baseCell.value) return null;
-  const share = (shown(row, cell.value) / baseCell.value) * 100;
+  const share = (shown(row, cell.value, cell) / baseCell.value) * 100;
   const text = Math.abs(share).toFixed(1) + "%";
   return share < 0 ? `(${text})` : text;
 }
@@ -1030,7 +1033,11 @@ function unitsNote(data) {
 /* Some lines are printed with the opposite sign to the tagged number (a cash
    outflow is tagged as a positive payment). Display follows the printed
    statement; the source panel always gives the number as tagged. */
-function shown(row, value) { return row.negated ? -value : value; }
+function shown(row, value, cell) {
+  // a figure printed the other way round from the rest of its row (canvas) carries its own mark
+  const reversed = cell && cell.negated !== undefined ? cell.negated : row.negated;
+  return reversed ? -value : value;
+}
 
 function showPeriod(col, data) {
   const named = (data.fiscal_year_names || {})[col.end];
@@ -1061,7 +1068,7 @@ function showCell(row, col, cell, data) {
     return openDrawer(title, el("div", { class: "big" }, "—"), el("h4", {}, "Why this is empty"), el("div", {}, cell.reason),
       row.concepts.length ? [el("h4", {}, "Tags looked for"), el("div", {}, row.concepts.join(", "))] : []);
   }
-  const parts = [title, el("div", { class: `big ${cell.kind}` }, fmt(shown(row, cell.value), cell.unit, data.scale)),
+  const parts = [title, el("div", { class: `big ${cell.kind}` }, fmt(shown(row, cell.value, cell), cell.unit, data.scale)),
     el("div", { class: "sub" }, exact(cell.value, cell.unit) + (cell.kind === "derived" ? "  ·  DERIVED, not reported" : "  ·  as tagged")),
     row.negated && el("div", { class: "sub" }, "Shown with the sign reversed, as this line is printed on the statement.")];
   const base = data.percent_base, baseCell = base && base.available ? base.cells[data.columns.indexOf(col)] : null;
@@ -1070,13 +1077,13 @@ function showCell(row, col, cell, data) {
   const change = changeFrom(cell, earlier);
   if (change !== null) {
     parts.push(el("h4", {}, "Change from a year earlier"),
-      el("div", {}, `${change}  from ${fmt(shown(row, earlier.value), earlier.unit, data.scale)} to ${fmt(shown(row, cell.value), cell.unit, data.scale)}`),
+      el("div", {}, `${change}  from ${fmt(shown(row, earlier.value, earlier), earlier.unit, data.scale)} to ${fmt(shown(row, cell.value, cell), cell.unit, data.scale)}`),
       el("div", { class: "sub" }, "Calculated, not reported."
         + (earlier.source ? ` The earlier figure is from the ${earlier.source.filing.form} filed ${day(earlier.source.filing.filed)}.` : " The earlier figure is itself derived.")));
   }
   if (share !== null) {
     parts.push(el("h4", {}, `Share of ${base.label}`),
-      el("div", {}, `${share}  =  ${fmt(shown(row, cell.value), cell.unit, data.scale)} ÷ ${fmt(baseCell.value, baseCell.unit, data.scale)}`),
+      el("div", {}, `${share}  =  ${fmt(shown(row, cell.value, cell), cell.unit, data.scale)} ÷ ${fmt(baseCell.value, baseCell.unit, data.scale)}`),
       el("div", { class: "sub" }, `Calculated, not reported. ${base.label} is ${baseCell.kind === "derived" ? "itself calculated from reported figures" : "as tagged"} (${base.concept}).`));
   }
 
@@ -1104,7 +1111,7 @@ function showCell(row, col, cell, data) {
       const otherTag = cell.history.some((h) => h.concept !== cell.source.concept);
       for (const h of cell.history) {
         table.append(el("tr", { class: h.filing.accn === cell.source.filing.accn ? "chosen" : "" },
-          el("td", { class: "num" }, fmt(shown(row, h.value), h.unit, data.scale) + (h.rounded ? " ≈" : "") + (h.elsewhere ? " ◦" : "")),
+          el("td", { class: "num" }, fmt(shown(row, h.value, cell), h.unit, data.scale) + (h.rounded ? " ≈" : "") + (h.elsewhere ? " ◦" : "")),
           el("td", {}, h.filing.form), el("td", {}, `filed ${day(h.filing.filed)}`),
           el("td", {}, h.filing.urls.inline_viewer ? link(h.filing.urls.inline_viewer, "open") : ""),
           otherTag ? el("td", { class: "sub" }, h.concept === cell.source.concept ? "" : `tag: ${h.concept.split(":").pop()}`) : null));
