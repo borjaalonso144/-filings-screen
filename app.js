@@ -210,9 +210,23 @@ function unpackSums(bundle) {
   }
 }
 
+/* A tagged figure is saved as a short list (see pack_sources in
+   export_site.py): [tag, unit, filing, end, value, start, breakdown], where
+   tag, unit, filing and breakdown are positions in the file's own lists.
+   This writes each one out in full again. */
+function unpackSources(bundle) {
+  const tags = bundle.tags || [], units = bundle.units || [], breakdowns = bundle.breakdowns || [];
+  const order = Object.keys(bundle.filings || {});
+  bundle.sources = (bundle.sources || []).map((row) => (Array.isArray(row) ? {
+    concept: tags[row[0]][0], dims: row.length > 6 ? breakdowns[row[6]] : null, concept_label: tags[row[0]][1],
+    unit: units[row[1]], start: row.length > 5 ? row[5] : null, end: row[3], value: row[4], filing: order[row[2]],
+  } : row));
+}
+
 async function getBundle(ticker) {
   if (!bundles[ticker]) {
     const bundle = await (await fetch(`data/${ticker}.json`)).json();
+    unpackSources(bundle);
     restoreFilings(bundle.sources || [], bundle.filings, []);
     restoreFilings(bundle.views, bundle.filings, bundle.sources || []);
     unpackSums(bundle);

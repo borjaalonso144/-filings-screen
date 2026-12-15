@@ -45,6 +45,10 @@
    "name": "BRUKER CORP"
   },
   {
+   "ticker": "CBRE",
+   "name": "CBRE GROUP, INC."
+  },
+  {
    "ticker": "CCL",
    "name": "Carnival Corp Ltd."
   },
@@ -296,5 +300,5 @@
    "help": "BBW SPLC   Suppliers, customers and concentration statements, each with its source sentence."
   }
  ],
- "built": "2026-12-14"
+ "built": "2026-12-15"
 }
