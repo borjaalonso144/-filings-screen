@@ -967,7 +967,8 @@ function drawFA(data) {
   view.append(el("div", { class: "legend" },
     el("span", {}, "1,234  reported in a filing"),
     el("span", { class: "derived" }, "1,234  derived by subtraction from two reported figures"),
-    canvas && el("span", {}, "ⁿ1,234  given in a note, not a line of the statement for that period"),
+    (canvas || data.rows.some((r) => (r.cells || []).some((c) => c.from_note))) &&
+      el("span", {}, "ⁿ1,234  not a line of this statement for that period: given in a note, or on another statement (select it)"),
     el("span", {}, el("span", { class: "dot" }), "filings report different values for this period"),
     el("span", {}, "—  no value: select the cell to see why"),
     !canvas && el("span", {}, "†  line not in the newest filing"),
@@ -1092,7 +1093,9 @@ function showCell(row, col, cell, data) {
   }
   const parts = [title, el("div", { class: `big ${cell.kind}` }, fmt(shown(row, cell.value, cell), cell.unit, data.scale)),
     el("div", { class: "sub" }, exact(cell.value, cell.unit) + (cell.kind === "derived" ? "  ·  DERIVED, not reported" : "  ·  as tagged")),
-    row.negated && el("div", { class: "sub" }, "Shown with the sign reversed, as this line is printed on the statement.")];
+    row.negated && el("div", { class: "sub" }, "Shown with the sign reversed, as this line is printed on the statement."),
+    // a figure from a note says so first, before anything else about it
+    cell.from_note && cell.kind !== "derived" && el("div", { class: "warn" }, "ⁿ " + (cell.note || "Given in a note, not a line of the statement for this period."))];
   const base = data.percent_base, baseCell = base && base.available ? base.cells[data.columns.indexOf(col)] : null;
   const share = baseCell ? percentOf(row, cell, baseCell) : null;
   const earlier = (row.year_earlier || [])[data.columns.indexOf(col)];
@@ -1119,7 +1122,7 @@ function showCell(row, col, cell, data) {
 
   if (cell.kind === "derived") {
     parts.push(el("h4", {}, "How it was derived"), el("div", {}, cell.formula));
-    if (cell.note) parts.push(el("div", { class: "sub" }, cell.note));
+    if (cell.note) parts.push(el("div", { class: cell.from_note ? "warn" : "sub" }, (cell.from_note ? "ⁿ " : "") + cell.note));
     for (const input of cell.inputs) parts.push(inputBlock(input, cell, input === cell.inputs[0]));
     if (cell.restated) parts.push(el("div", { class: "warn" },
       "At least one of the two figures is reported differently in another filing. Open that figure in year-to-date view to compare."));
