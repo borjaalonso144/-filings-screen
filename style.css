@@ -117,6 +117,8 @@ table.grid { border-collapse: separate; border-spacing: 0; margin-top: 10px; }
 .grid td { text-align: right; cursor: pointer; font-variant-numeric: tabular-nums; position: relative; }
 .grid tbody tr:hover th.label, .grid tbody tr:hover td { background: var(--panel); }
 .grid td.derived { color: var(--derived); font-style: italic; }
+/* a figure from a note, not a line of the statement for that period */
+.grid td.noted::before { content: "ⁿ"; color: var(--dim); margin-right: 1px; }
 .grid td.blank { color: var(--faint); }
 .grid td.pct, .legend .pct { color: var(--pct); }
 .grid td.changed::after { content: ""; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px;

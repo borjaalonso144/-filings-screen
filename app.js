@@ -655,12 +655,16 @@ const SCREEN_METRICS = [
   ["equity", "Shareholders' equity", "$m", (r) => r.equity],
   ["roe", "Net income / equity", "%", (r) => (r.equity > 0 ? ratio(r.net_income, r.equity) : null)],
   ["cash", "Cash", "$m", (r) => r.cash],
-  ["debt", "Long-term debt, with the part due within a year", "$m", (r) => r.debt],
-  ["net_cash", "Cash less long-term debt", "$m", (r) => (r.cash === null || r.debt === null ? null : r.cash - r.debt)],
-  ["net_cash_share", "Cash less long-term debt / total assets", "%", (r) => (r.assets > 0 && r.cash !== null && r.debt !== null ? ((r.cash - r.debt) / r.assets) * 100 : null)],
+  ["debt", "Borrowings on the balance sheet", "$m", (r) => r.debt],
+  ["net_cash", "Cash less borrowings", "$m", (r) => (r.cash === null || r.debt === null ? null : r.cash - r.debt)],
+  ["net_cash_share", "Cash less borrowings / total assets", "%", (r) => (r.assets > 0 && r.cash !== null && r.debt !== null ? ((r.cash - r.debt) / r.assets) * 100 : null)],
   ["liabilities_share", "Liabilities / total assets", "%", (r) => (r.assets > 0 ? ratio(r.liabilities, r.assets) : null)],
 ];
 const SCREEN_SHOWN = ["revenue", "revenue_growth", "gross_margin", "operating_margin", "net_margin", "free_cash_flow", "net_cash", "roe"];
+const SCREEN_DEBT = ["debt", "net_cash", "net_cash_share"];
+const PARTIAL_DEBT = "This balance sheet prints long-term debt without its current portion and no line for borrowings due within a year. "
+  + "If part of the debt falls due within a year, it is inside another line and only a note gives it; the notes are not in this table. "
+  + "So borrowings may be higher than shown, and cash less borrowings lower.";
 const SCREEN_ROWS = 300;
 
 async function showScreen() {
@@ -747,8 +751,11 @@ function drawScreen() {
       el("td", { class: "text", title: data.industries[r.sic] || "" }, (data.industries[r.sic] || r.sic || "—").slice(0, 34)),
       el("td", { class: "text" }, day(r.year_end)),
       columns.map((m) => { const v = value(m, r);
-        return el("td", { class: v === null ? "blank" : m[2] === "%" || ["free_cash_flow", "net_cash"].includes(m[0]) ? "derived" : "reported" },
-          v === null ? "—" : m[2] === "%" ? fmt(v, "%") : fmt(v, "USD", 1)); }));
+        // debt that leaves out a part due within a year (see fetch_screen.py): the figure is a floor, and says so
+        const floor = r.debt_partial && v !== null && SCREEN_DEBT.includes(m[0]);
+        return el("td", { class: v === null ? "blank" : m[2] === "%" || ["free_cash_flow", "net_cash"].includes(m[0]) ? "derived" : "reported",
+                          title: floor ? PARTIAL_DEBT : "" },
+          v === null ? "—" : (floor ? (m[0] === "debt" ? "≥ " : "≤ ") : "") + (m[2] === "%" ? fmt(v, "%") : fmt(v, "USD", 1))); }));
     tr.addEventListener("click", () => { focusCell(tr.firstChild); showScreenCompany(r, value); });
     body.append(tr); state.nav.push([tr.firstChild]);
   }
@@ -768,7 +775,9 @@ function showScreenCompany(r, value) {
   const list = el("dl", {});
   for (const m of SCREEN_METRICS) {
     const v = value(m, r);
-    list.append(el("dt", {}, m[1]), el("dd", { class: v === null ? "dim" : "" }, v === null ? "not tagged, or cannot be calculated" : m[2] === "%" ? fmt(v, "%") : `${fmt(v, "USD", 1)} USD m`));
+    const floor = r.debt_partial && v !== null && SCREEN_DEBT.includes(m[0]);
+    list.append(el("dt", {}, m[1]), el("dd", { class: v === null ? "dim" : "" }, v === null ? "not tagged, or cannot be calculated"
+      : (floor ? (m[0] === "debt" ? "at least " : "at most ") : "") + (m[2] === "%" ? fmt(v, "%") : `${fmt(v, "USD", 1)} USD m`)));
   }
   openDrawer(el("h3", {}, `${r.ticker}  ${r.name}`),
     el("div", { class: "sub" }, `${data.industries[r.sic] || "industry code " + (r.sic || "not given")} · ${r.exchange || "exchange not given"} · ${r.place || ""}`),
@@ -780,7 +789,9 @@ function showScreenCompany(r, value) {
     el("h4", {}, "Source"),
     el("div", {}, "Every amount is from one filing, the annual report linked below: the figure on the face of its statements, "
       + "for the company as a whole, as the SEC publishes it for all companies. The year before is that report's own comparative column. "
-      + "A later restatement is not in it. Debt here is long-term debt only: commercial paper and credit lines are not included. "
+      + "A later restatement is not in it. Borrowings are every borrowing line on the face of the balance sheet, added up "
+      + "(short-term borrowings, commercial paper, the part of long-term debt due within a year, long-term debt). "
+      + (r.debt_partial ? PARTIAL_DEBT + " " : "")
       + "Where a company uses one of several usual tags, the first it has on its statements is taken: "
       + Object.entries(data.tags).map(([field, tags]) => `${field.replace(/_/g, " ")}: ${tags.join(", ")}`).join("; ") + "."),
     el("div", { class: "links" }, link(folder, "The annual report's folder on sec.gov"),
@@ -905,6 +916,9 @@ function drawFA(data) {
       ? [row.label, row.calculated ? "Calculated from the lines above. Select a figure to see the two it uses."
           : `Tags looked for: ${row.concepts.join(", ")}`,
          row.company_label && `The company's own name for this line: ${row.company_label}`,
+         row.read_from && row.read_from.how === "line" && `Read from the company's own statements, filing by filing, as FA reads them: ${row.read_from.lines.map((l) => `"${l.label}" (${l.title || l.statement})`).join("; ")}`,
+         row.read_from && row.read_from.how === "notes" && "ⁿ Not a line of the company's statements under these tags: the figures are as tagged in the notes of the filings, and are not used in any subtraction.",
+         row.read_from && row.read_from.how === "balance sheet" && "Read from one filing's balance sheet per date: its own borrowing lines, added up. Select a figure to see the lines.",
          row.by_printed_name && `None of the usual tags has a figure, so this is the line of the company's own statement named "${row.by_printed_name}", under the company's own tag.`,
          row.mixed_tags && `‡ The figures in this row come from more than one tag (${row.mixed_tags.join(", ")}). They may not mean exactly the same thing in every period: select a figure to see its tag.`].filter(Boolean)
       : [row.label, `Tag: ${row.concepts.join("  |  earlier tag: ")}`];
@@ -920,6 +934,7 @@ function drawFA(data) {
                  style: `padding-left:${14 + 14 * row.indent}px` },
          row.label, !row.in_latest && el("span", { class: "old", title: "Not in the newest filing" }, " †"),
          row.mixed_tags && el("span", { class: "old" }, " ‡"),
+         canvas && row.read_from && row.read_from.how === "notes" && el("span", { class: "old", title: "From the notes, not a line of the statements" }, " ⁿ"),
          // the canvas uses one standard name per line; under it, the filing's own name for the line it found
          canvas && row.company_label && row.company_label !== row.label && el("span", { class: "filing-name" }, `filing: ${row.company_label}`),
          canvas && row.none_tagged && el("span", { class: "filing-name" },
@@ -931,8 +946,11 @@ function drawFA(data) {
       const why = pct ? "Not a money amount, or the base figure is missing for this period"
         : "The same period a year earlier is not on file for this line";
       const td = el("td", {
-        class: [(pct || grw) && text !== "—" ? "pct" : cell.kind, cell.restated ? "changed" : ""].join(" ").trim(),
-        title: cell.kind === "blank" ? cell.reason : ((pct || grw) && share === null ? why : ""),
+        class: [(pct || grw) && text !== "—" ? "pct" : cell.kind, cell.restated ? "changed" : "",
+                // a figure the filing gives in a note, for a period in which no report printed the line on its statement:
+                // the mark is drawn by the style sheet, so a copied table holds the bare number
+                cell.from_note && !(pct || grw) ? "noted" : ""].join(" ").trim(),
+        title: cell.kind === "blank" ? cell.reason : ((pct || grw) && share === null ? why : cell.from_note ? cell.note : ""),
       }, text);
       td.addEventListener("click", () => { focusCell(td); showCell(row, data.columns[i], cell, data); });
       tr.append(td); navRow.push(td);
@@ -949,6 +967,7 @@ function drawFA(data) {
   view.append(el("div", { class: "legend" },
     el("span", {}, "1,234  reported in a filing"),
     el("span", { class: "derived" }, "1,234  derived by subtraction from two reported figures"),
+    canvas && el("span", {}, "ⁿ1,234  given in a note, not a line of the statement for that period"),
     el("span", {}, el("span", { class: "dot" }), "filings report different values for this period"),
     el("span", {}, "—  no value: select the cell to see why"),
     !canvas && el("span", {}, "†  line not in the newest filing"),
@@ -978,9 +997,12 @@ function drawFA(data) {
 function drawCanvasNotes(data) {
   const box = el("div", { class: "section canvas-notes" },
     el("h2", {}, "How to read this screen"),
-    el("div", {}, "Sections A to E are figures as tagged in the filings, under the tags companies most often use for each line; "
-      + "amounts are shown with the sign the company's own statement prints. Section F is arithmetic on those figures and nothing else: "
-      + "no adjustment, no estimate, no opinion. A single quarter marked as derived is a year-to-date figure minus the previous one."));
+    el("div", {}, "Sections A to E are figures from the filings. A line the company prints on its income statement, cash flow statement or "
+      + "balance sheet is read from that statement, filing by filing, exactly as the FA screen reads it, and shown with the sign the statement prints. "
+      + "A figure marked ⁿ is not a line of the statement for that period: the filing gives it in a note, where the same tag can cover something "
+      + "narrower or wider, so it is shown but never used in a subtraction. Borrowings are added up from one filing's balance sheet per date. "
+      + "Section F is arithmetic on those figures and nothing else: no adjustment, no estimate, no opinion. "
+      + "A single quarter marked as derived is a year-to-date figure minus the previous one."));
   box.append(el("h2", {}, "Lines with no figure"),
     el("div", {}, `${data.not_tagged.length} of the lines above have no tagged figure in this company's filings. Every line is shown for every company, `
       + "so the same inputs are always in the same place. \"No tagged figure\" means the company's data files hold nothing under the tags this line looks for "
