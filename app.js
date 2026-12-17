@@ -633,7 +633,13 @@ function drawGP(data) {
    in dollars (fetch_screen.py), filtered and sorted here in the page. Each
    figure is the one the company tagged in its annual report; the ratios are
    plain arithmetic on two of them and say so. No prices: this finds
-   companies by what they report. */
+   companies by what they report.
+
+   Some figures are only a bound (the row's "notes" say which): borrowings
+   that leave out the part due within a year are a floor, cash that includes
+   restricted cash is a ceiling, and what is calculated from either is a
+   bound too. A filter never treats a bound as the exact amount: see
+   screenTest. */
 
 const M = 1e6;
 const ratio = (a, b) => (a === null || b === null || !b ? null : (a / b) * 100);
@@ -647,10 +653,12 @@ const SCREEN_METRICS = [
   ["net_income_growth", "Net income growth", "%", (r) => (r.net_income_prior > 0 && r.net_income !== null ? (r.net_income / r.net_income_prior - 1) * 100 : null)],
   ["operating_cash_flow", "Operating cash flow", "$m", (r) => r.operating_cash_flow],
   ["cash_conversion", "Operating cash flow / net income", "%", (r) => (r.net_income > 0 ? ratio(r.operating_cash_flow, r.net_income) : null)],
+  // capital expenditure is cash paid out, a positive amount (fetch_screen.py); a negative one is never subtracted
   ["free_cash_flow", "Operating cash flow less capital expenditure", "$m",
-    (r) => (r.operating_cash_flow === null || r.capital_expenditure === null ? null : r.operating_cash_flow - r.capital_expenditure)],
+    (r) => (r.operating_cash_flow === null || r.capital_expenditure === null || r.capital_expenditure < 0 ? null : r.operating_cash_flow - r.capital_expenditure)],
   ["fcf_margin", "Free cash flow / revenue", "%",
-    (r) => (r.revenue > 0 && r.operating_cash_flow !== null && r.capital_expenditure !== null ? ((r.operating_cash_flow - r.capital_expenditure) / r.revenue) * 100 : null)],
+    (r) => (r.revenue > 0 && r.operating_cash_flow !== null && r.capital_expenditure !== null && r.capital_expenditure >= 0
+      ? ((r.operating_cash_flow - r.capital_expenditure) / r.revenue) * 100 : null)],
   ["assets", "Total assets", "$m", (r) => r.assets],
   ["equity", "Shareholders' equity", "$m", (r) => r.equity],
   ["roe", "Net income / equity", "%", (r) => (r.equity > 0 ? ratio(r.net_income, r.equity) : null)],
@@ -661,11 +669,117 @@ const SCREEN_METRICS = [
   ["liabilities_share", "Liabilities / total assets", "%", (r) => (r.assets > 0 ? ratio(r.liabilities, r.assets) : null)],
 ];
 const SCREEN_SHOWN = ["revenue", "revenue_growth", "gross_margin", "operating_margin", "net_margin", "free_cash_flow", "net_cash", "roe"];
-const SCREEN_DEBT = ["debt", "net_cash", "net_cash_share"];
-const PARTIAL_DEBT = "This balance sheet prints long-term debt without its current portion and no line for borrowings due within a year. "
+// the stored figures each measure is made of: a note on one of them (why it is a bound, or empty) belongs to the measure too
+const SCREEN_USES = {
+  revenue: ["revenue"], revenue_growth: ["revenue", "revenue_prior"], gross_margin: ["gross_profit", "revenue"],
+  operating_margin: ["operating_income", "revenue"], net_margin: ["net_income", "revenue"], net_income: ["net_income"],
+  net_income_growth: ["net_income", "net_income_prior"], operating_cash_flow: ["operating_cash_flow"],
+  cash_conversion: ["operating_cash_flow", "net_income"], free_cash_flow: ["operating_cash_flow", "capital_expenditure"],
+  fcf_margin: ["operating_cash_flow", "capital_expenditure", "revenue"], assets: ["assets"], equity: ["equity"],
+  roe: ["net_income", "equity"], cash: ["cash"], debt: ["debt"], net_cash: ["cash", "debt"],
+  net_cash_share: ["cash", "debt", "assets"], liabilities_share: ["liabilities", "assets"],
+};
+const PARTIAL_DEBT = "At least this much. The balance sheet prints long-term debt without its current portion and no line for borrowings due within a year. "
   + "If part of the debt falls due within a year, it is inside another line and only a note gives it; the notes are not in this table. "
   + "So borrowings may be higher than shown, and cash less borrowings lower.";
 const SCREEN_ROWS = 300;
+
+/* The note the table keeps on one stored figure of a company ("floor", "ceiling", or why it is empty), or null. */
+function screenNote(r, field) {
+  return (r.notes && r.notes[field]) || (field === "debt" && r.debt_partial ? "floor" : null);
+}
+
+/* Is a measure of a company only a bound? "min": the true amount is this or more; "max": this or less; null: exact.
+   Borrowings marked as a floor are a "min" (the table has three reasons for one: "floor", the part due within a year is
+   not on the sheet; "floor_other", another line that reads as money borrowed is not in the sum; "floor_secured", the
+   sheet prints repurchase agreements or securitised borrowings, which are left out on purpose). Cash marked as a
+   ceiling is a "max". Cash less borrowings (and its share of total assets, which are positive) is a "max" when either
+   holds: less cash or more debt only lowers it. No other measure uses cash or borrowings. */
+function screenBound(id, r) {
+  const floorDebt = /^floor/.test(screenNote(r, "debt") || ""), ceilingCash = screenNote(r, "cash") === "ceiling";
+  if (id === "debt") return floorDebt ? "min" : null;
+  if (id === "cash") return ceilingCash ? "max" : null;
+  if (id === "net_cash" || id === "net_cash_share") return floorDebt || ceilingCash ? "max" : null;
+  return null;
+}
+
+/* Does a figure meet a filter's limits (low and high, either may be null)? "yes", "no", or "unknown" when the figure
+   is only a bound and the limits cannot be decided from it:
+     a floor (the true amount is v or more) meets "at least low" when v itself does, and never meets an upper limit;
+     a ceiling (v or less) meets "at most high" when v itself does, and never meets a lower limit.
+   A bound already on the wrong side (a floor above the upper limit, a ceiling below the lower one) is a plain "no".
+   So is everything when the lower limit is above the upper one: no amount is in such a range. */
+function screenTest(v, bound, low, high) {
+  if (v === null || v === undefined) return "no";
+  if (low !== null && high !== null && low > high) return "no";
+  if (!bound) return (low === null || v >= low) && (high === null || v <= high) ? "yes" : "no";
+  if (bound === "min") {
+    if (high !== null && v > high) return "no";
+    return high === null && v >= low ? "yes" : "unknown";
+  }
+  if (low !== null && v < low) return "no";
+  return low === null && v <= high ? "yes" : "unknown";
+}
+
+function screenNumber(text) {
+  const plain = String(text === null || text === undefined ? "" : text).replace(/,/g, "").trim();
+  return plain === "" || isNaN(Number(plain)) ? null : Number(plain);
+}
+
+/* What is wrong with the limits as typed, in words, one line each (an empty list when nothing is): a limit that is not a
+   number is not applied, and the page must say so rather than show every company as if it had passed; a limit typed
+   beside no measure filters nothing; "6.000" is six, not six thousand (a point is the decimal mark here). */
+function screenLimitProblems(filters) {
+  const said = [];
+  for (const f of filters) {
+    for (const [text, which] of [[f.min, "lower"], [f.max, "upper"]]) {
+      const typed = String(text === null || text === undefined ? "" : text).trim();
+      if (typed === "") continue;
+      if (!f.metric) said.push(`The ${which} limit "${typed}" has no measure chosen beside it, so it filters nothing.`);
+      else if (screenNumber(typed) === null) said.push(`"${typed}" is not a number, so that ${which} limit is NOT applied. Type a plain number in USD millions or per cent: 500, 1,000, -25.5.`);
+      else if (/^-?\d{1,3}(\.\d{3})+$/.test(typed)) said.push(`"${typed}" is read as ${screenNumber(typed)} (a point is the decimal mark). For thousands write ${typed.replace(/\./g, "")} or ${typed.replace(/\./g, ",")}.`);
+    }
+  }
+  return said;
+}
+
+/* USD millions as the SCREEN table prints them: whole millions from 1,000 up, one decimal below that and three below 10,
+   so that a company with 1.15 million dollars of cash reads 1.152 and not 1 (and 0.4 million not 0). */
+function screenMoney(v) {
+  const size = Math.abs(v), digits = size === 0 || size >= 1000 ? 0 : size >= 10 ? 1 : 3;
+  const text = size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return v < 0 ? `(${text})` : text;
+}
+
+/* A measure of a company as the table shows it: USD millions or per cent, null when it cannot be worked out. */
+function screenValue(m, r) {
+  const v = m[3](r);
+  return v === null || v === undefined || !isFinite(v) ? null : m[2] === "$m" ? v / M : v;
+}
+
+/* The companies that meet every filter, and how many were left out because a figure is only a bound.
+   records: the table's rows; filters: [{metric, min, max}] as typed (USD millions or per cent).
+   A company with no figure for a measure is left out: its answer is unknown, not zero. A company whose figure is a
+   bound that cannot be placed against the limits is left out too, and counted, so that it does not vanish unseen. */
+function screenFind(records, filters) {
+  const active = [];
+  for (const f of filters) {
+    const m = f.metric && SCREEN_METRICS.find((x) => x[0] === f.metric), low = screenNumber(f.min), high = screenNumber(f.max);
+    if (m && (low !== null || high !== null)) active.push({ m, low, high });
+  }
+  const found = [], undecided = [];
+  for (const r of records) {
+    let verdict = "yes";
+    for (const f of active) {
+      const one = screenTest(screenValue(f.m, r), screenBound(f.m[0], r), f.low, f.high);
+      if (one === "no") { verdict = "no"; break; }
+      if (one === "unknown") verdict = "unknown";
+    }
+    if (verdict === "yes") found.push(r);
+    else if (verdict === "unknown") undecided.push(r);
+  }
+  return { found, undecided };
+}
 
 async function showScreen() {
   state.fn = "SCREEN";
@@ -687,6 +801,22 @@ async function showScreen() {
   drawScreen();
 }
 
+/* What the table says about a note's code ("floor", "split" ...), in words. */
+function screenReason(code) {
+  const codes = (state.universe && state.universe.codes) || {};
+  return codes[code] || (code === "floor" ? PARTIAL_DEBT : `Note in the table: ${code}.`);
+}
+
+/* The notes that bear on one measure of a company, in words: why it is a bound, or why there is no figure. */
+function screenWhy(id, r) {
+  const seen = [];
+  for (const field of SCREEN_USES[id] || []) {
+    const code = screenNote(r, field);
+    if (code && !seen.includes(code)) seen.push(code);
+  }
+  return seen.map(screenReason).join(" ");
+}
+
 function drawScreen() {
   const data = state.universe, s = state.screen;
   const metric = (id) => SCREEN_METRICS.find((m) => m[0] === id);
@@ -695,18 +825,24 @@ function drawScreen() {
   const industries = {};
   for (const r of data.records) if (r.sic) industries[r.sic] = (industries[r.sic] || 0) + 1;
   const again = () => { drawScreen(); };
+  // Everywhere else on the page a key pressed goes to the command bar. In the boxes of this form it stays in the box
+  // (otherwise a limit could not be typed), and Enter applies what was typed.
+  const keepKeys = (node) => {
+    node.addEventListener("keydown", (event) => { event.stopPropagation(); if (event.key === "Enter" && node.tagName === "INPUT") node.blur(); });
+    return node;
+  };
   const input = (value, placeholder, on, width) => {
-    const node = el("input", { type: "text", value: value ?? "", placeholder, style: `width:${width || 90}px` });
+    const node = keepKeys(el("input", { type: "text", value: value ?? "", placeholder, style: `width:${width || 90}px` }));
     node.addEventListener("change", () => { on(node.value.trim()); again(); });
     return node;
   };
   const select = (value, options, on) => {
-    const node = el("select", {}, options.map(([v, text]) => el("option", { value: v, selected: v === value ? "" : null }, text)));
+    const node = keepKeys(el("select", {}, options.map(([v, text]) => el("option", { value: v, selected: v === value ? "" : null }, text))));
     node.addEventListener("change", () => { on(node.value); again(); });
     return node;
   };
   const metricOptions = [["", "—"]].concat(SCREEN_METRICS.map((m) => [m[0], `${m[1]} (${m[2]})`]));
-  const storedBox = el("input", { type: "checkbox" });
+  const storedBox = keepKeys(el("input", { type: "checkbox" }));
   storedBox.checked = s.stored;
   storedBox.addEventListener("change", () => { s.stored = storedBox.checked; again(); });
   const form = el("div", { class: "screen-form" },
@@ -723,23 +859,25 @@ function drawScreen() {
     el("div", { class: "screen-filter" }, "Sort by ", select(s.sort, SCREEN_METRICS.map((m) => [m[0], m[1]]), (v) => { s.sort = v; }),
       " ", select(s.desc ? "d" : "a", [["d", "largest first"], ["a", "smallest first"]], (v) => { s.desc = v === "d"; }),
       " ", el("button", { onclick: () => { state.screen = freshScreen(); again(); } }, "Clear")));
-  const number = (text) => (text === "" || text === null || text === undefined || isNaN(Number(String(text).replace(/,/g, ""))) ? null : Number(String(text).replace(/,/g, "")));
-  const value = (m, r) => { const v = m[3](r); return v === null || v === undefined || !isFinite(v) ? null : m[2] === "$m" ? v / M : v; };
+  const value = screenValue;
   const q = s.q.toUpperCase();
-  let found = data.records.filter((r) => (!q || r.ticker === q || (r.name || "").toUpperCase().includes(q) || (q.length <= 5 && (r.ticker || "").startsWith(q)))
+  const named = data.records.filter((r) => (!q || r.ticker === q || (r.name || "").toUpperCase().includes(q) || (q.length <= 5 && (r.ticker || "").startsWith(q)))
     && (!s.sic || r.sic === s.sic) && (!s.stored || stored.has(r.ticker)));
-  for (const f of s.filters) {
-    if (!f.metric) continue;
-    const m = metric(f.metric), low = number(f.min), high = number(f.max);
-    if (low === null && high === null) continue;
-    // a company with no figure for the measure is left out: its answer is unknown, not zero
-    found = found.filter((r) => { const v = value(m, r); return v !== null && (low === null || v >= low) && (high === null || v <= high); });
-  }
+  const { found, undecided } = screenFind(named, s.filters);
+  const limitProblems = screenLimitProblems(s.filters);
   const by = metric(s.sort);
+  // a bound is sorted by the amount it gives, and keeps its mark in the table
   found.sort((a, b) => { const x = value(by, a), y = value(by, b); return x === null ? 1 : y === null ? -1 : s.desc ? y - x : x - y; });
   const columns = [...new Set(SCREEN_SHOWN.concat(s.sort, s.filters.map((f) => f.metric).filter(Boolean)))].map(metric);
+  // companies a filter could not place because their figure is only a bound: counted in the count line, and named above the table
+  const leftOut = undecided.length
+    ? `${undecided.length.toLocaleString("en-US")} ${undecided.length === 1 ? "company is" : "companies are"} left out of this result because the figure `
+      + "filtered on is only a bound (≥ or ≤), so it cannot be said whether the limit is met: "
+      + `${undecided.slice(0, 12).map((r) => r.ticker).join(", ")}${undecided.length > 12 ? ", …" : ""}. They are not counted as failing it.`
+    : "";
   const head = el("tr", {}, el("th", { class: "label" }, `${found.length.toLocaleString("en-US")} of ${data.records.length.toLocaleString("en-US")} companies`,
-    el("span", { class: "detail" }, found.length > SCREEN_ROWS ? `the first ${SCREEN_ROWS} shown: narrow the search to see the rest` : "all shown")),
+    el("span", { class: "detail" }, found.length > SCREEN_ROWS ? `the first ${SCREEN_ROWS} shown: narrow the search to see the rest` : "all shown"),
+    leftOut ? el("span", { class: "detail" }, `${undecided.length.toLocaleString("en-US")} more left out: a bound, not an amount`) : null),
     el("th", { class: "period" }, "Industry"), el("th", { class: "period" }, "Year ended"),
     columns.map((m) => el("th", { class: m[0] === s.sort ? "period sorted" : "period", title: `Sort by ${m[1]}` ,
       onclick: () => { if (s.sort === m[0]) s.desc = !s.desc; else { s.sort = m[0]; s.desc = true; } again(); } },
@@ -751,17 +889,21 @@ function drawScreen() {
       el("td", { class: "text", title: data.industries[r.sic] || "" }, (data.industries[r.sic] || r.sic || "—").slice(0, 34)),
       el("td", { class: "text" }, day(r.year_end)),
       columns.map((m) => { const v = value(m, r);
-        // debt that leaves out a part due within a year (see fetch_screen.py): the figure is a floor, and says so
-        const floor = r.debt_partial && v !== null && SCREEN_DEBT.includes(m[0]);
+        // a figure that is only a bound says so (≥ a floor, ≤ a ceiling); an empty one says why where the table knows
+        const bound = v === null ? null : screenBound(m[0], r);
         return el("td", { class: v === null ? "blank" : m[2] === "%" || ["free_cash_flow", "net_cash"].includes(m[0]) ? "derived" : "reported",
-                          title: floor ? PARTIAL_DEBT : "" },
-          v === null ? "—" : (floor ? (m[0] === "debt" ? "≥ " : "≤ ") : "") + (m[2] === "%" ? fmt(v, "%") : fmt(v, "USD", 1))); }));
+                          title: v === null || bound ? screenWhy(m[0], r) : "" },
+          v === null ? "—" : (bound === "min" ? "≥ " : bound === "max" ? "≤ " : "") + (m[2] === "%" ? fmt(v, "%") : screenMoney(v))); }));
     tr.addEventListener("click", () => { focusCell(tr.firstChild); showScreenCompany(r, value); });
     body.append(tr); state.nav.push([tr.firstChild]);
   }
   view.append(el("div", { class: "notice plain" }, `${data.about} Built ${day(data.built)}. Ratios are arithmetic on two of those figures (shown in italics). `
-    + "A company with no figure for a measure you filter on is left out, not counted as zero. No prices here: this finds companies by what they report."),
-    form, el("table", { class: "grid screen" }, el("thead", {}, head), body));
+    + "A company with no figure for a measure you filter on is left out, not counted as zero. A figure marked ≥ or ≤ is a bound, not the amount: "
+    + "it passes a lower limit only as a ≥, an upper limit only as a ≤, and the count line says how many companies were left out for that reason. "
+    + "No prices here: this finds companies by what they report."),
+    form, limitProblems.length ? el("div", { class: "error", id: "screen-limit-problems" }, limitProblems.join(" ")) : null,
+    leftOut ? el("div", { class: "screen-form", id: "screen-left-out" }, leftOut) : null,
+    el("table", { class: "grid screen" }, el("thead", {}, head), body));
 }
 
 function freshScreen() {
@@ -775,10 +917,26 @@ function showScreenCompany(r, value) {
   const list = el("dl", {});
   for (const m of SCREEN_METRICS) {
     const v = value(m, r);
-    const floor = r.debt_partial && v !== null && SCREEN_DEBT.includes(m[0]);
-    list.append(el("dt", {}, m[1]), el("dd", { class: v === null ? "dim" : "" }, v === null ? "not tagged, or cannot be calculated"
-      : (floor ? (m[0] === "debt" ? "at least " : "at most ") : "") + (m[2] === "%" ? fmt(v, "%") : `${fmt(v, "USD", 1)} USD m`)));
+    const bound = v === null ? null : screenBound(m[0], r);
+    const why = v === null || bound ? screenWhy(m[0], r) : "";
+    list.append(el("dt", {}, m[1]), el("dd", { class: v === null ? "dim" : "", title: why },
+      v === null ? (why ? "no figure: see the notes below" : "not tagged, or cannot be calculated")
+        : (bound === "min" ? "at least " : bound === "max" ? "at most " : "") + (m[2] === "%" ? fmt(v, "%") : `${screenMoney(v)} USD m`)));
   }
+  // every note the table keeps on this company's figures, in words: one line for each reason, naming the figures it bears on
+  const fields = Object.keys(r.notes || {});
+  if (r.debt_partial && !fields.includes("debt")) fields.push("debt");      // a table written before the notes column
+  const named = { debt: "borrowings", revenue_prior: "revenue the year before", net_income_prior: "net income the year before", assets: "total assets",
+                  assets_prior: "total assets the year before", equity: "shareholders' equity" };
+  const byReason = new Map();
+  for (const field of fields) {
+    const code = screenNote(r, field);
+    byReason.set(code, (byReason.get(code) || []).concat(named[field] || field.replace(/_/g, " ")));
+  }
+  const notes = [...byReason].map(([code, about]) => {
+    const names = about.join(", ");
+    return el("div", { class: "sub" }, el("b", {}, `${names.charAt(0).toUpperCase()}${names.slice(1)}: `), screenReason(code));
+  });
   openDrawer(el("h3", {}, `${r.ticker}  ${r.name}`),
     el("div", { class: "sub" }, `${data.industries[r.sic] || "industry code " + (r.sic || "not given")} · ${r.exchange || "exchange not given"} · ${r.place || ""}`),
     el("div", { class: "big" }, `Fiscal year ended ${day(r.year_end)}`),
@@ -786,12 +944,14 @@ function showScreenCompany(r, value) {
     isStored ? el("div", { class: "links" }, el("a", { href: "#", onclick: (e) => { e.preventDefault(); load(r.ticker, "DES"); } }, `Open ${r.ticker} in the tool`))
       : el("div", { class: "sub" }, `Not stored in the tool. To add it: python3 fetch.py ${r.ticker}`),
     el("h4", {}, "As reported, and calculated from it"), list,
+    notes.length ? [el("h4", {}, "Notes on these figures"), notes] : null,
     el("h4", {}, "Source"),
     el("div", {}, "Every amount is from one filing, the annual report linked below: the figure on the face of its statements, "
       + "for the company as a whole, as the SEC publishes it for all companies. The year before is that report's own comparative column. "
-      + "A later restatement is not in it. Borrowings are every borrowing line on the face of the balance sheet, added up "
+      + "A later restatement is not in it. Cash is one line of the balance sheet, its line for cash and cash equivalents; the closing balance "
+      + "of the cash flow statement is not used in its place, because it adds restricted cash. Capital expenditure is cash paid for property and equipment. "
+      + "Borrowings are every borrowing line on the face of the balance sheet, added up "
       + "(short-term borrowings, commercial paper, the part of long-term debt due within a year, long-term debt). "
-      + (r.debt_partial ? PARTIAL_DEBT + " " : "")
       + "Where a company uses one of several usual tags, the first it has on its statements is taken: "
       + Object.entries(data.tags).map(([field, tags]) => `${field.replace(/_/g, " ")}: ${tags.join(", ")}`).join("; ") + "."),
     el("div", { class: "links" }, link(folder, "The annual report's folder on sec.gov"),
@@ -848,6 +1008,7 @@ function drawFA(data) {
       pct ? `% of ${base.label}, calculated from two reported figures`
         : grw ? "Change from the same period a year earlier, calculated" : unitsNote(data))));
   if (!canvas && f.show === "PCT" && !base.available) view.append(el("div", { class: "notice" }, base.reason));
+  if (data.notice) view.append(el("div", { class: "notice" }, data.notice));     // (a canvas shown by fiscal year because the company files no interim reports)
   for (const col of data.columns) {
     const h = col.header;
     const th = el("th", { class: "period", title: "Select to see how this period is defined" },
@@ -943,8 +1104,11 @@ function drawFA(data) {
     row.cells.forEach((cell, i) => {
       const share = pct ? percentOf(row, cell, base.cells[i]) : grw ? changeFrom(cell, (row.year_earlier || [])[i]) : null;
       const text = cell.kind === "blank" ? "—" : (pct || grw) ? (share === null ? "—" : share) : fmt(shown(row, cell.value, cell), cell.unit, data.scale);
-      const why = pct ? "Not a money amount, or the base figure is missing for this period"
-        : "The same period a year earlier is not on file for this line";
+      const before = grw ? (row.year_earlier || [])[i] : null;
+      const why = pct ? ((base.cells[i] && base.cells[i].kind === "blank" && /^The base/.test(base.cells[i].reason || "") && base.cells[i].reason)
+                         || "Not a money amount, or the base figure is missing for this period")
+        : (before && before.kind === "blank" && /^Not compared/.test(before.reason || "") ? before.reason
+           : "The same period a year earlier is not on file for this line");
       const td = el("td", {
         class: [(pct || grw) && text !== "—" ? "pct" : cell.kind, cell.restated ? "changed" : "",
                 // a figure the filing gives in a note, for a period in which no report printed the line on its statement:
@@ -1100,6 +1264,9 @@ function showCell(row, col, cell, data) {
   const share = baseCell ? percentOf(row, cell, baseCell) : null;
   const earlier = (row.year_earlier || [])[data.columns.indexOf(col)];
   const change = changeFrom(cell, earlier);
+  if (change === null && earlier && earlier.kind === "blank" && /^Not compared/.test(earlier.reason || "")) {
+    parts.push(el("h4", {}, "Change from a year earlier"), el("div", { class: "sub" }, earlier.reason));
+  }
   if (change !== null) {
     parts.push(el("h4", {}, "Change from a year earlier"),
       el("div", {}, `${change}  from ${fmt(shown(row, earlier.value, earlier), earlier.unit, data.scale)} to ${fmt(shown(row, cell.value, cell), cell.unit, data.scale)}`),
@@ -1212,6 +1379,8 @@ function sumBlocks(owner, shownTotal, at, col, data, back) {
       if (line.value !== null) sum += weight * line.value; else missing++;
       if (line.row && line.row.negated) reversed = true;
       const tag = line.row ? line.row.concepts[0] : line.part.concept;
+      // a line without a figure in a column worked out from several filings: which report does not print it
+      const why = line.value === null ? (line.part.no_figure || {})[at] || "" : "";
       const open = line.row ? () => openRowCell(line.row, at)
         : () => showPart(line.part, line.value, total, at, col, data, back);
       table.append(el("tr", {},
@@ -1220,9 +1389,10 @@ function sumBlocks(owner, shownTotal, at, col, data, back) {
           // two lines of one sum with the same name: the tag tells them apart
           times[line.label] > 1 && el("span", { class: "tag" }, tag.split(":").pop()),
           !line.row && line.part.adds_up && line.part.adds_up.some((g) => g.columns.includes(at)) && el("span", { class: "more", title: "This line is itself a sum: select it to see its lines" }, " Σ"),
-          line.tableShows && el("span", { class: "tag" }, `the table shows ${fmt(line.tableShows.value, line.tableShows.unit, data.scale)} for this line, from another filing or tag`)),
+          line.tableShows && el("span", { class: "tag" }, `the table shows ${fmt(line.tableShows.value, line.tableShows.unit, data.scale)} for this line, from another filing or tag`),
+          why && el("span", { class: "tag" }, why)),
         el("td", { class: "num" + (derived && line.value !== null ? " derived" : ""),
-                   title: line.value !== null ? "" : "No figure is tagged for this line and period on its own in this filing." },
+                   title: line.value !== null ? "" : why || "No figure is tagged for this line and period on its own in this filing." },
           line.value !== null ? fmt(line.value, total.unit, data.scale) : "—")));
     }
     table.append(el("tr", { class: "rule" }, el("td", { class: "sign" }, "="), el("td", { class: "name" }, "These lines together"),
@@ -1230,7 +1400,10 @@ function sumBlocks(owner, shownTotal, at, col, data, back) {
     table.append(el("tr", {}, el("td", {}, ""), el("td", { class: "name" }, `${back.label}, as ${derived ? "derived" : "reported"}`),
       el("td", { class: "num" }, fmt(total.value, total.unit, data.scale))));
     const gap = total.value - sum, exactly = Math.abs(gap) <= 1e-9 * Math.max(1, Math.abs(total.value));
-    const small = !exactly && !missing && isMoney(total.unit) && Math.abs(gap) <= 2 * (data.scale || 1);
+    // In a column worked out from several filings each filing rounds its own figures: `rounding` is the
+    // difference their rounding allows together (given only where each filing's own lines come to its own total).
+    const byFilings = (group.rounding || {})[at] || 0;
+    const small = !exactly && !missing && isMoney(total.unit) && Math.abs(gap) <= Math.max(2 * (data.scale || 1), byFilings);
     const none = missing ? `${missing === 1 ? "One line has" : missing + " lines have"} no figure of ${missing === 1 ? "its" : "their"} own for this period (shown as —) and ${missing === 1 ? "is" : "are"} left out of the sum. ` : "";
     const tableFiling = filingOf(shownTotal) || {};
     out.push(n ? el("div", { class: "sub also" }, "The same total is also set out in another place:") : null,
@@ -1245,7 +1418,9 @@ function sumBlocks(owner, shownTotal, at, col, data, back) {
         : exactly ? el("div", { class: "adds" }, none + "✓ The lines that have a figure add up to the total.")
         : el("div", { class: "warn" }, none + `The lines add up to ${fmt(sum, total.unit, data.scale)}, the figure is ${fmt(total.value, total.unit, data.scale)}: `
             + `a difference of ${fmt(Math.abs(gap), total.unit, data.scale)}.`),
-      !exactly && el("div", { class: "sub" }, small ? "A difference this small is usually rounding in the filing itself. Nothing is adjusted."
+      !exactly && el("div", { class: "sub" }, small && Math.abs(gap) > 2 * (data.scale || 1)
+          ? `This is rounding. Each report this column is worked out from rounds its own figures, and in each of them its own lines come to its own total within that rounding; together they allow a difference of up to ${fmt(byFilings, total.unit, data.scale)} here. Nothing is adjusted.`
+        : small ? "A difference this small is usually rounding in the filing itself. Nothing is adjusted."
         : derived ? "Nothing is adjusted. This column is worked out by subtraction from more than one filing, and so is each line here. "
             + "A line that one of those filings does not show has no figure, and where the filings group lines differently the lines do not add up to the total."
         : "Nothing is adjusted. The filing may give a line only for a class (one segment, one kind of entity) or under another tag, or its own figures may not add up."));
@@ -1467,6 +1642,10 @@ function showHelp() {
     el("div", { class: "section" }, el("h2", {}, "Commands"), table),
     el("div", { class: "section" }, el("h2", {}, "Stored companies"),
       el("div", {}, state.meta.companies.map((c) => `${c.ticker}  ${c.name}`).join("   ·   ") || "none")),
+    // The online copy says which version of the repository it was built from, so that it can be checked against it.
+    state.meta.built ? el("div", { class: "section" }, el("h2", {}, "This copy"),
+      el("div", {}, `Built ${day(state.meta.built)}` + (state.meta.version ? ` from version ${state.meta.version} of the repository.`
+        : ". The version of the repository it was built from was not recorded."))) : null,
     el("div", { class: "section" }, el("h2", {}, "Keys"),
       el("div", {}, "AMBER, DAY and NIGHT choose the colour scheme: DAY is for a lit room, NIGHT for a dark one."),
       el("div", {}, "Type anywhere to write a command, Enter to run it. Once a company is open you can type just the function (FA) or just an option (BS, Q, YTD, ORIG)."),
